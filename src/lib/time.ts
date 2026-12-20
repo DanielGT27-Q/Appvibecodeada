@@ -1,12 +1,65 @@
 /** Utilidades de horas del día. Las horas se guardan como 'HH:MM' (24 h). */
-import type { Busy, Horario, Momento } from './types';
+import type { Busy, Horario, Lugar, LugarEntreno, Momento } from './types';
 
 export const DEFAULT_HORARIO: Horario = {
   ventanaInicio: '06:00',
   ventanaFin: '22:00',
   preferencia: 'tarde',
-  margen: 20,
+  margen: 15,
+  entrenoEn: 'casa',
+  trayectos: { universidad: 0, trabajo: 0 },
 };
+
+export const LUGARES: { id: Lugar; nombre: string }[] = [
+  { id: 'universidad', nombre: 'Universidad' },
+  { id: 'trabajo', nombre: 'Trabajo' },
+  { id: 'virtual', nombre: 'Virtual' },
+  { id: 'otro', nombre: 'Otro' },
+];
+
+export const LUGARES_ENTRENO: { id: LugarEntreno; nombre: string }[] = [
+  { id: 'casa', nombre: 'Cerca de casa' },
+  { id: 'universidad', nombre: 'En la universidad' },
+  { id: 'trabajo', nombre: 'Cerca del trabajo' },
+];
+
+/** Deduce el lugar de un compromiso por su nombre. */
+export function classifyLugar(titulo?: string): Lugar | null {
+  if (!titulo) return null;
+  if (/\b(virtual|remoto|remota|zoom|meet|teams|online|en l[ií]nea|desde casa)\b/i.test(titulo)) return 'virtual';
+  if (/\b(trabajo|turno|oficina|empresa|reuni[oó]n de equipo|shift|work|pr[aá]ctica empresarial)\b/i.test(titulo)) return 'trabajo';
+  if (/\b(m[eé]dico|odont[oó]logo|cita|cumplea[nñ]os|cena|almuerzo con|viaje|vuelo|gimnasio|gym)\b/i.test(titulo)) return 'otro';
+  return null;
+}
+
+export function lugarOf(b: Busy, porDefecto: Lugar): Lugar {
+  return b.lugar ?? classifyLugar(b.titulo) ?? porDefecto;
+}
+
+/** Minutos para ir desde un compromiso en `lugar` hasta donde entrena el usuario. */
+export function travel(h: Horario, lugar: Lugar): number {
+  const T = h.entrenoEn ?? 'casa';
+  const tr = h.trayectos ?? { universidad: 0, trabajo: 0 };
+  if (lugar === 'otro') return 0;
+  if (lugar === 'virtual') return T === 'casa' ? 0 : tr[T];
+  if (T === lugar) return 0;
+  if (T === 'casa') return tr[lugar];
+  return tr[lugar] + tr[T]; // de la U al trabajo (o al revés), aproximado pasando por casa
+}
+
+/**
+ * Tiempo ocupado del día visto desde el lugar de entrenamiento: cada compromiso
+ * se amplía con el trayecto de ida y vuelta. Si dos compromisos quedan tan cerca
+ * que no da para ir y volver, se fusionan (te quedas allá).
+ */
+export function expandBusy(blocks: Busy[], h: Horario, porDefecto: Lugar = 'universidad'): { a: number; b: number }[] {
+  return mergeBusy(
+    blocks.map((x) => {
+      const t = travel(h, lugarOf(x, porDefecto));
+      return { inicio: fromMin(Math.max(0, toMin(x.inicio) - t)), fin: fromMin(Math.min(24 * 60, toMin(x.fin) + t)) };
+    }),
+  );
+}
 
 export const MOMENTOS: { id: Momento; nombre: string; hora: number | null }[] = [
   { id: 'manana', nombre: 'Mañana', hora: 6 * 60 + 30 },
@@ -65,13 +118,13 @@ export function busyHours(blocks: Busy[]): number {
   return Math.round((mins / 60) * 2) / 2;
 }
 
-/** Huecos libres dentro de la ventana de entrenamiento. */
-export function freeGaps(blocks: Busy[], h: Horario): { a: number; b: number }[] {
+/** Huecos libres (ya descontados los trayectos) dentro de la ventana de entrenamiento. */
+export function freeGaps(blocks: Busy[], h: Horario, porDefecto: Lugar = 'universidad'): { a: number; b: number }[] {
   const lo = toMin(h.ventanaInicio);
   const hi = toMin(h.ventanaFin);
   const gaps: { a: number; b: number }[] = [];
   let cur = lo;
-  for (const x of mergeBusy(blocks)) {
+  for (const x of expandBusy(blocks, h, porDefecto)) {
     if (x.b <= lo || x.a >= hi) continue;
     if (x.a > cur) gaps.push({ a: cur, b: Math.min(x.a, hi) });
     cur = Math.max(cur, x.b);
@@ -81,20 +134,24 @@ export function freeGaps(blocks: Busy[], h: Horario): { a: number; b: number }[]
 }
 
 /** Minutos máximos de entrenamiento que caben en el día (descontando el margen antes y después). */
-export function maxTrainable(blocks: Busy[], h: Horario): number {
-  return Math.max(0, ...freeGaps(blocks, h).map((g) => g.b - g.a - 2 * h.margen));
+export function maxTrainable(blocks: Busy[], h: Horario, porDefecto: Lugar = 'universidad'): number {
+  return Math.max(0, ...freeGaps(blocks, h, porDefecto).map((g) => g.b - g.a - 2 * h.margen));
 }
 
 /**
  * Busca la mejor hora para una sesión de `minutos`: el hueco donde quepa,
  * lo más cerca posible del momento preferido, en múltiplos de 15 min.
  */
-export function findSlot(blocks: Busy[], h: Horario, minutos: number, now?: number): { inicio: string; fin: string } | null {
+export function findSlot(
+  blocks: Busy[],
+  h: Horario,
+  minutos: number,
+  porDefecto: Lugar = 'universidad',
+): { inicio: string; fin: string } | null {
   const pref = MOMENTOS.find((m) => m.id === h.preferencia)?.hora ?? null;
   let best: { start: number; score: number } | null = null;
-  for (const g of freeGaps(blocks, h)) {
-    let earliest = g.a + h.margen;
-    if (now != null) earliest = Math.max(earliest, now + h.margen);
+  for (const g of freeGaps(blocks, h, porDefecto)) {
+    const earliest = g.a + h.margen;
     const latest = g.b - h.margen - minutos;
     if (latest < earliest) continue;
     const target = pref ?? earliest;

@@ -67,7 +67,9 @@ En **Semana → Horario** (o **Perfil → Configurar horario**):
    ```
    Pon tu clave en `EXPO_PUBLIC_ANTHROPIC_API_KEY` (de console.anthropic.com) y reinicia `npx expo start`. La clave queda dentro de la app: sirve para desarrollo; para publicar, esa llamada debe pasar por un backend.
 3. **Horario semanal fijo**: agrega o borra bloques a mano (clases, trabajo).
-4. **Cuándo prefieres entrenar**: mañana, mediodía, tarde o noche, la franja permitida y un margen antes/después (desplazamiento, ducha).
+4. **Recalcular horas de entrenamiento**: eliges cuándo prefieres entrenar (mañana, mediodía, tarde o noche), **dónde entrenas** (cerca de casa, en la universidad o cerca del trabajo) y **cuánto tardas** de casa a la U y al trabajo. Una vista previa muestra la hora actual → la nueva de cada sesión de los próximos 7 días antes de aplicar. En Semana hay un selector rápido Mañana / Mediodía / Tarde / Noche.
+   - Cada bloque del horario tiene un lugar (Universidad, Trabajo, Virtual, Otro). Se deduce del nombre ("Turno en la oficina" → Trabajo, "Clase por Zoom" → Virtual) y se cambia tocando su ícono.
+   - Los trayectos se suman antes y después de cada compromiso. Si dos clases quedan tan cerca que no da para ir y volver, el hueco entre ellas no se usa (salvo que entrenes en la U). En el calendario los trayectos se ven como un borde punteado.
 5. **Recordatorios**: un aviso 10, 15, 30 o 60 min antes de cada sesión. En el celular llegan aunque la app esté cerrada (funcionan en Expo Go); en la web sólo con la pestaña abierta.
 
 El motor busca para cada sesión el hueco libre más cercano a tu momento preferido. Si el hueco es corto, recorta la sesión; si un día no tiene al menos 20 min libres, no programa nada ese día.

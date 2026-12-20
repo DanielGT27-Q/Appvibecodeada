@@ -137,6 +137,23 @@ function TimeGrid({
                     <Small style={{ fontSize: 11, color: C.faint }}>No disponible</Small>
                   </View>
                 ) : null}
+                {d.ocupadoConTrayectos.map((t, j) => (
+                  <View
+                    key={`t${j}`}
+                    style={{
+                      position: 'absolute',
+                      top: ((toMin(t.inicio) - lo) / 60) * HOUR + 1,
+                      left: 6,
+                      right: 6,
+                      height: Math.max(2, ((toMin(t.fin) - toMin(t.inicio)) / 60) * HOUR - 2),
+                      borderRadius: 6,
+                      borderWidth: 1,
+                      borderStyle: 'dashed',
+                      borderColor: 'rgba(255,255,255,0.10)',
+                      backgroundColor: 'rgba(255,255,255,0.02)',
+                    }}
+                  />
+                ))}
                 {mergeBusyWithTitles(d.bloques).map((b, j) => (
                   <BusyBlock key={j} b={b} lo={lo} approx={!!d.session?.horaAproximada || isApprox(d)} />
                 ))}
@@ -154,6 +171,11 @@ function TimeGrid({
             );
           })}
         </View>
+        <Row gap={16} style={{ paddingLeft: 52, paddingTop: 12 }} wrap>
+          <Legend color={C.surface2} border={C.border} label="Clases y trabajo" />
+          <Legend color="rgba(255,255,255,0.02)" border="rgba(255,255,255,0.18)" dashed label="Trayectos" />
+          <Legend color={C.text + '30'} border={C.text + '66'} label="Entrenamiento" />
+        </Row>
       </View>
 
       <View onLayout={(e) => setPanelY(e.nativeEvent.layout.y)}>
@@ -162,6 +184,15 @@ function TimeGrid({
         </Collapsible>
       </View>
     </View>
+  );
+}
+
+function Legend({ color, border, label, dashed }: { color: string; border: string; label: string; dashed?: boolean }) {
+  return (
+    <Row gap={6}>
+      <View style={{ width: 14, height: 10, borderRadius: 3, backgroundColor: color, borderWidth: 1, borderColor: border, borderStyle: dashed ? 'dashed' : 'solid' }} />
+      <Small style={{ fontSize: 11 }}>{label}</Small>
+    </Row>
   );
 }
 
@@ -401,6 +432,20 @@ function DayStrip({ day, range }: { day: CalendarDay; range: { lo: number; hi: n
   return (
     <View style={{ gap: 4 }}>
       <View style={{ height: 6, borderRadius: 3, backgroundColor: C.surface3, overflow: 'hidden' }}>
+        {day.ocupadoConTrayectos.map((t, i) => (
+          <View
+            key={`t${i}`}
+            style={{
+              position: 'absolute',
+              top: 0,
+              bottom: 0,
+              left: pct(toMin(t.inicio)),
+              width: `${((Math.min(hi, toMin(t.fin)) - Math.max(lo, toMin(t.inicio))) / (hi - lo)) * 100}%`,
+              backgroundColor: C.faint,
+              opacity: 0.45,
+            }}
+          />
+        ))}
         {mergeBusy(day.bloques).map((b, i) => (
           <View
             key={i}

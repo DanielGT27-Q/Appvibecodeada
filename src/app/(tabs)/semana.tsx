@@ -6,18 +6,19 @@ import { Text, View, type ScrollViewInstance } from 'react-native';
 import { FadeIn } from '../../components/anim';
 import { Header } from '../../components/Header';
 import { DisciplineIcon } from '../../components/icons';
-import { Button, Card, IconButton, Row, Screen, Small, Toggle, useWide } from '../../components/ui';
+import { Button, Card, Chip, IconButton, Row, Screen, Small, Toggle, useWide } from '../../components/ui';
 import { WeekCalendar } from '../../components/WeekCalendar';
 import { DISCIPLINE_INFO } from '../../lib/catalog';
 import { addDays, DIAS, formatShort, startOfWeek, todayISO, weekdayOf } from '../../lib/dates';
-import { DEFAULT_HORARIO } from '../../lib/time';
+import { DEFAULT_HORARIO, MOMENTOS } from '../../lib/time';
 import { adaptForToday, generateWeekPlan } from '../../lib/engine';
 import { useStore } from '../../lib/store';
 import type { Discipline } from '../../lib/types';
 import { C, DCOLOR } from '../../theme';
 
 export default function Semana() {
-  const { state, setWeekFlags } = useStore();
+  const { state, setWeekFlags, saveProfile } = useStore();
+  const horario = { ...DEFAULT_HORARIO, ...state.profile?.horario };
   const wide = useWide();
   const today = todayISO();
   const scrollRef = useRef<ScrollViewInstance | null>(null);
@@ -87,6 +88,20 @@ export default function Semana() {
             />
           </Card>
           <Card style={{ flex: wide ? 1 : undefined, justifyContent: 'center' }}>
+            <View style={{ gap: 8 }}>
+              <Small style={{ fontSize: 12 }}>Prefiero entrenar en la</Small>
+              <Row wrap gap={6}>
+                {MOMENTOS.filter((m) => m.id !== 'cualquiera').map((m) => (
+                  <Chip
+                    key={m.id}
+                    label={m.nombre}
+                    selected={horario.preferencia === m.id}
+                    onPress={() => state.profile && saveProfile({ ...state.profile, horario: { ...horario, preferencia: m.id } })}
+                  />
+                ))}
+              </Row>
+            </View>
+            <View style={{ height: 1, backgroundColor: C.border }} />
             <Row wrap gap={18}>
               {(Object.keys(byDiscipline) as Discipline[]).map((d) => (
                 <Row key={d} gap={8}>
@@ -139,7 +154,7 @@ export default function Semana() {
         <WeekCalendar
           days={days}
           today={today}
-          horario={state.profile?.horario ?? DEFAULT_HORARIO}
+          horario={horario}
           onPanelOpen={(y) => scrollRef.current?.scrollTo({ y: Math.max(0, 36 + calY.current + y - 220), animated: true })}
         />
       </View>

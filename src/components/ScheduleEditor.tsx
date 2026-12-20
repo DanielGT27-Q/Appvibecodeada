@@ -1,15 +1,26 @@
-import { Plus, X } from 'lucide-react-native';
+import { Briefcase, GraduationCap, MapPin, Monitor, Plus, X, type LucideIcon } from 'lucide-react-native';
 import { useState } from 'react';
 import { Text, TextInput, View } from 'react-native';
 import { DIAS } from '../lib/dates';
-import { busyHours, formatHora, formatRango, fromMin, toMin } from '../lib/time';
-import type { DayAvailability } from '../lib/types';
+import { busyHours, formatHora, formatRango, fromMin, LUGARES, lugarOf, toMin } from '../lib/time';
+import type { DayAvailability, Lugar } from '../lib/types';
 import { C, R } from '../theme';
 import { Collapsible, PressableScale } from './anim';
 import { Button, IconButton, Label, Row, Small, TimeStepper } from './ui';
 
-/** Editor del horario semanal fijo (clases, trabajo). */
-export function ScheduleEditor({ semana, set }: { semana: DayAvailability[]; set: (s: DayAvailability[]) => void }) {
+const LUGAR_ICON: Record<Lugar, LucideIcon> = { universidad: GraduationCap, trabajo: Briefcase, virtual: Monitor, otro: MapPin };
+const ORDEN: Lugar[] = ['universidad', 'trabajo', 'virtual', 'otro'];
+
+/** Editor del horario semanal fijo (clases, trabajo). Toca el ícono de un bloque para cambiar dónde ocurre. */
+export function ScheduleEditor({
+  semana,
+  set,
+  lugarDefecto = 'universidad',
+}: {
+  semana: DayAvailability[];
+  set: (s: DayAvailability[]) => void;
+  lugarDefecto?: Lugar;
+}) {
   const [adding, setAdding] = useState<number | null>(null);
   const [ini, setIni] = useState(7 * 60);
   const [fin, setFin] = useState(9 * 60);
@@ -73,6 +84,25 @@ export function ScheduleEditor({ semana, set }: { semana: DayAvailability[]; set
                       backgroundColor: C.surface3,
                     }}
                   >
+                    <PressableScale
+                      scaleTo={0.85}
+                      onPress={() => {
+                        const cur = lugarOf(b, lugarDefecto);
+                        const next = ORDEN[(ORDEN.indexOf(cur) + 1) % ORDEN.length];
+                        update(i, { bloques: bloques.map((x, k) => (k === j ? { ...x, lugar: next } : x)) });
+                      }}
+                    >
+                      {(() => {
+                        const L = lugarOf(b, lugarDefecto);
+                        const Icon = LUGAR_ICON[L];
+                        return (
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingRight: 2 }}>
+                            <Icon size={12} color={L === 'virtual' || L === 'otro' ? C.muted : C.text} />
+                            <Text style={{ color: C.muted, fontSize: 11 }}>{LUGARES.find((x) => x.id === L)?.nombre}</Text>
+                          </View>
+                        );
+                      })()}
+                    </PressableScale>
                     <Text style={{ color: C.text, fontSize: 12, fontWeight: '500' }}>
                       {formatRango(b.inicio, b.fin)}
                       {b.titulo ? <Text style={{ color: C.muted }}> · {b.titulo}</Text> : null}

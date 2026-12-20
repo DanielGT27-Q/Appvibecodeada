@@ -11,7 +11,7 @@
  * pasar por un backend propio (por ejemplo, una función de Supabase) que guarde la clave.
  */
 import { isHHMM } from './time';
-import type { Busy } from './types';
+import type { Busy, Lugar } from './types';
 
 const API_KEY = process.env.EXPO_PUBLIC_ANTHROPIC_API_KEY;
 const MODEL = process.env.EXPO_PUBLIC_ANTHROPIC_MODEL ?? 'claude-sonnet-5-5';
@@ -27,13 +27,14 @@ const PROMPT = `Esta imagen es (probablemente) un horario semanal: clases de la 
 Extrae TODOS los bloques de tiempo ocupados de la semana.
 
 Responde SOLO con JSON válido, sin texto adicional, con esta forma:
-{"bloques":[{"dia":0,"inicio":"07:00","fin":"08:20","titulo":"Cálculo"}]}
+{"bloques":[{"dia":0,"inicio":"07:00","fin":"08:20","titulo":"Cálculo","lugar":"universidad"}]}
 
 Reglas:
 - "dia": 0 = lunes, 1 = martes, 2 = miércoles, 3 = jueves, 4 = viernes, 5 = sábado, 6 = domingo.
 - "inicio" y "fin" en formato 24 h HH:MM. Convierte "2 p. m." en "14:00".
 - Si un bloque se repite varios días, crea un objeto por día.
 - "titulo": nombre corto de la clase o actividad (máximo 40 caracteres).
+- "lugar": "universidad" (clases presenciales), "trabajo" (turnos u oficina), "virtual" (clases o reuniones en línea) u "otro". Si no hay pistas, usa "universidad" para clases y "trabajo" para turnos.
 - Si la imagen no es un horario, responde {"bloques":[]}.`;
 
 /** Valida y limpia la respuesta del modelo. */
@@ -51,7 +52,8 @@ export function parseVisionResponse(text: string): WeeklyBlock[] {
     const fin = pad(String(raw.fin ?? ''));
     if (!Number.isInteger(dia) || dia < 0 || dia > 6 || !isHHMM(inicio) || !isHHMM(fin) || fin <= inicio) continue;
     const titulo = typeof raw.titulo === 'string' ? raw.titulo.slice(0, 40) : undefined;
-    out.push({ dia, inicio, fin, titulo });
+    const lugar = ['universidad', 'trabajo', 'virtual', 'otro'].includes(String(raw.lugar)) ? (raw.lugar as Lugar) : undefined;
+    out.push(lugar ? { dia, inicio, fin, titulo, lugar } : { dia, inicio, fin, titulo });
   }
   return out.sort((a, b) => a.dia - b.dia || (a.inicio < b.inicio ? -1 : 1));
 }

@@ -10,7 +10,7 @@
  */
 import { CATALOG, LEVEL_NAMES, RECOVERY_TEMPLATE, templatesFor } from './catalog';
 import { addDays, DIAS, daysBetween, startOfWeek, weekdayOf } from './dates';
-import { approxBlocks, busyHours, DEFAULT_HORARIO, findSlot, maxTrainable } from './time';
+import { approxBlocks, busyHours, DEFAULT_HORARIO, expandBusy, findSlot, fromMin, maxTrainable } from './time';
 import type {
   AppState,
   Block,
@@ -255,6 +255,11 @@ function assignmentCost(days: number[], ts: RoutineTemplate[], busy: number[]): 
   return cost;
 }
 
+/** Lugar que se asume para compromisos sin pista en el nombre. */
+export function lugarPorDefecto(p: Profile | null | undefined): 'universidad' | 'trabajo' {
+  return p?.ocupacion === 'trabajo' ? 'trabajo' : 'universidad';
+}
+
 /**
  * Bloques ocupados de una fecha: horario semanal fijo + eventos del calendario importado.
  * Si el usuario sólo indicó horas ocupadas, se aproxima un bloque desde las 7:00.
@@ -274,16 +279,20 @@ export function dayBusy(state: AppState, date: string): { bloques: Busy[]; horas
 
 export function generateWeekPlan(state: AppState, weekStart: string, today: string): WeekPlan {
   const p = state.profile;
-  const horario = p?.horario ?? DEFAULT_HORARIO;
+  const horario = { ...DEFAULT_HORARIO, ...p?.horario };
+  const lugarDefecto = lugarPorDefecto(p);
   const notas: string[] = [];
   const dayInfo = Array.from({ length: 7 }, (_, i) => dayBusy(state, addDays(weekStart, i)));
   const days: DayPlan[] = dayInfo.map((b, i) => {
     let disponible = p?.semana[i]?.disponible ?? false;
-    if (disponible && maxTrainable(b.bloques, horario) < 20) {
+    if (disponible && maxTrainable(b.bloques, horario, lugarDefecto) < 20) {
       disponible = false;
-      notas.push(`${DIAS[i]}: no hay un hueco libre de al menos 20 min para entrenar.`);
+      notas.push(`${DIAS[i]}: contando trayectos, no queda un hueco libre de al menos 20 min para entrenar.`);
     }
-    return { date: addDays(weekStart, i), weekday: i, disponible, horasOcupadas: b.horas, bloques: b.bloques, session: null };
+    const ocupadoConTrayectos = b.real
+      ? expandBusy(b.bloques, horario, lugarDefecto).map((x) => ({ inicio: fromMin(x.a), fin: fromMin(x.b) }))
+      : [];
+    return { date: addDays(weekStart, i), weekday: i, disponible, horasOcupadas: b.horas, bloques: b.bloques, ocupadoConTrayectos, session: null };
   });
   if (!p) return { weekStart, days, notas: [], factorVolumen: 1 };
 
@@ -348,7 +357,7 @@ export function generateWeekPlan(state: AppState, weekStart: string, today: stri
     let minutesAvailable = p.minutosMax;
     if (day.horasOcupadas >= 10) minutesAvailable = Math.min(minutesAvailable, 25);
     else if (day.horasOcupadas >= 8) minutesAvailable = Math.round(minutesAvailable * 0.75);
-    const gap = maxTrainable(day.bloques, horario);
+    const gap = maxTrainable(day.bloques, horario, lugarDefecto);
     const limitedByGap = gap < minutesAvailable;
     minutesAvailable = Math.min(minutesAvailable, gap);
     const full = fullMinutes(c.template);
@@ -364,7 +373,7 @@ export function generateWeekPlan(state: AppState, weekStart: string, today: stri
       );
     }
     const session = buildSession(c.template, day.date, Math.min(factor, timeFactor), p.tiempo5k, extra);
-    const slot = findSlot(day.bloques, horario, session.minutos);
+    const slot = findSlot(day.bloques, horario, session.minutos, lugarDefecto);
     if (slot) {
       session.hora = slot.inicio;
       session.horaFin = slot.fin;

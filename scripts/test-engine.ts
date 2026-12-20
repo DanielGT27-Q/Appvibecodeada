@@ -14,7 +14,8 @@ import {
   readinessScore,
 } from '../src/lib/engine';
 import type { AppState, Profile, SessionLog } from '../src/lib/types';
-import { DEFAULT_HORARIO, findSlot, formatRango, freeGaps, maxTrainable, toMin } from '../src/lib/time';
+import { DEFAULT_HORARIO as BASE_H, expandBusy, findSlot, formatRango, freeGaps, maxTrainable, toMin, travel } from '../src/lib/time';
+const DEFAULT_HORARIO = { ...BASE_H, margen: 20 };
 import { parseICS } from '../src/lib/ics';
 import { buildReminders } from '../src/lib/reminders';
 import { parseVisionResponse } from '../src/lib/vision';
@@ -296,6 +297,44 @@ test('visión: limpia y valida la respuesta del modelo', () => {
     'Aquí está: {"bloques":[{"dia":0,"inicio":"7:00","fin":"08:20","titulo":"Cálculo"},{"dia":9,"inicio":"07:00","fin":"08:00"},{"dia":2,"inicio":"10:00","fin":"09:00"}]}',
   );
   assert.deepEqual(r, [{ dia: 0, inicio: '07:00', fin: '08:20', titulo: 'Cálculo' }]);
+});
+
+
+test('trayectos: con 40 min a la U, un hueco de 1 h entre clases no sirve si entrenas cerca de casa', () => {
+  const clases = [
+    { inicio: '07:00', fin: '10:00', titulo: 'Cálculo' },
+    { inicio: '11:00', fin: '13:00', titulo: 'Física' },
+  ];
+  const casa = { ...DEFAULT_HORARIO, entrenoEn: 'casa' as const, trayectos: { universidad: 40, trabajo: 0 } };
+  // 6:20–13:40 ocupado (se fusiona: no da para ir y volver en 1 h)
+  assert.deepEqual(expandBusy(clases, casa), [{ a: 6 * 60 + 20, b: 13 * 60 + 40 }]);
+  const enLaU = { ...casa, entrenoEn: 'universidad' as const };
+  assert.deepEqual(expandBusy(clases, enLaU), [{ a: 7 * 60, b: 10 * 60 }, { a: 11 * 60, b: 13 * 60 }]);
+  // El hueco 10–11 entre clases existe si entrenas en la U, y no si entrenas cerca de casa
+  assert.ok(freeGaps(clases, enLaU).some((g) => g.a === 600 && g.b === 660));
+  assert.ok(!freeGaps(clases, casa).some((g) => g.a >= 380 && g.b <= 820));
+});
+
+test('trayectos: clase virtual no suma viaje si entrenas en casa; trabajo usa su propio trayecto', () => {
+  const h = { ...DEFAULT_HORARIO, entrenoEn: 'casa' as const, trayectos: { universidad: 30, trabajo: 50 } };
+  assert.equal(travel(h, 'virtual'), 0);
+  assert.equal(travel(h, 'trabajo'), 50);
+  assert.equal(travel({ ...h, entrenoEn: 'universidad' }, 'virtual'), 30);
+  const b = [{ inicio: '14:00', fin: '16:00', titulo: 'Turno en la oficina' }, { inicio: '08:00', fin: '09:00', titulo: 'Clase virtual Zoom' }];
+  assert.deepEqual(expandBusy(b, h).map((x) => [x.a / 60, x.b / 60]), [[8, 9], [14 - 50 / 60, 16 + 50 / 60]]);
+});
+
+test('recalcular: mañana vs noche cambia la hora de las sesiones', () => {
+  const s = base();
+  const semana = profile.semana.map((d) => ({ ...d, bloques: [{ inicio: '09:00', fin: '16:00', titulo: 'Clases' }] }));
+  const conPref = (preferencia: 'manana' | 'noche') => {
+    s.profile = { ...profile, semana, horario: { ...DEFAULT_HORARIO, preferencia, trayectos: { universidad: 45, trabajo: 0 } } };
+    return generateWeekPlan(s, ws, today).days.flatMap((d) => (d.session ? [d.session.hora!] : []));
+  };
+  const manana = conPref('manana');
+  const noche = conPref('noche');
+  assert.ok(manana.every((h) => toMin(h) < 9 * 60 - 45), `mañana: ${manana}`);
+  assert.ok(noche.every((h) => toMin(h) >= 19 * 60), `noche: ${noche}`);
 });
 
 // Imprime el plan de ejemplo

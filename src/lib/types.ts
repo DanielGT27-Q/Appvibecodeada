@@ -7,11 +7,19 @@ export type Level = 0 | 1 | 2 | 3;
 export type Experience = 'principiante' | 'intermedio' | 'avanzado';
 export type Occupation = 'estudiante' | 'trabajo' | 'ambos';
 
+/** Dónde ocurre un compromiso. 'virtual' = desde casa; 'otro' = sin trayecto conocido. */
+export type Lugar = 'universidad' | 'trabajo' | 'virtual' | 'otro';
+
+/** Dónde entrena el usuario. */
+export type LugarEntreno = 'casa' | 'universidad' | 'trabajo';
+
 /** Bloque ocupado de un día, en horas 'HH:MM' (24 h). */
 export interface Busy {
   inicio: string;
   fin: string;
   titulo?: string;
+  /** Si no se indica, se deduce del título y de la ocupación del usuario. */
+  lugar?: Lugar;
 }
 
 export type Momento = 'manana' | 'mediodia' | 'tarde' | 'noche' | 'cualquiera';
@@ -22,8 +30,12 @@ export interface Horario {
   ventanaFin: string;
   /** Momento preferido para entrenar */
   preferencia: Momento;
-  /** Minutos de margen antes y después (desplazamiento, ducha) */
+  /** Minutos de margen antes y después (cambiarse, ducha) */
   margen: number;
+  /** Dónde entrena (gimnasio cerca de casa, de la U o del trabajo) */
+  entrenoEn?: LugarEntreno;
+  /** Minutos por trayecto (sólo ida) desde casa */
+  trayectos?: { universidad: number; trabajo: number };
 }
 
 /** Índice 0 = lunes ... 6 = domingo */
@@ -120,6 +132,8 @@ export interface DayPlan {
   horasOcupadas: number;
   /** Bloques ocupados del día (horario semanal + calendario importado) */
   bloques: Busy[];
+  /** Tiempo no disponible para entrenar contando trayectos (para dibujarlo) */
+  ocupadoConTrayectos: { inicio: string; fin: string }[];
   session: PlannedSession | null;
 }
 
