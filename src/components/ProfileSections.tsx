@@ -1,9 +1,12 @@
+import { Briefcase, Check, GraduationCap } from 'lucide-react-native';
 import { Pressable, Text, View } from 'react-native';
 import { DISCIPLINE_INFO } from '../lib/catalog';
 import { DIAS } from '../lib/dates';
 import type { Discipline, Experience, Occupation, Profile } from '../lib/types';
 import { DISCIPLINES } from '../lib/types';
-import { C, Card, Chip, Field, Label, P, Row, Stepper } from './ui';
+import { DCOLOR } from '../theme';
+import { DisciplineIcon } from './icons';
+import { C, Chip, Field, Label, Row, Small, Stepper } from './ui';
 
 export type Draft = Omit<Profile, 'creadoEn'>;
 type Props = { draft: Draft; set: (d: Draft) => void };
@@ -37,12 +40,24 @@ export function BasicSection({ draft, set }: Props) {
         <Row wrap>
           {(
             [
-              ['estudiante', '🎓 Estudio'],
-              ['trabajo', '💼 Trabajo'],
-              ['ambos', '🎓💼 Ambos'],
+              ['estudiante', 'Estudio'],
+              ['trabajo', 'Trabajo'],
+              ['ambos', 'Ambos'],
             ] as [Occupation, string][]
           ).map(([v, l]) => (
-            <Chip key={v} label={l} selected={draft.ocupacion === v} onPress={() => set({ ...draft, ocupacion: v })} />
+            <Chip
+              key={v}
+              label={l}
+              icon={
+                v === 'trabajo' ? (
+                  <Briefcase size={14} color={draft.ocupacion === v ? C.text : C.muted} />
+                ) : (
+                  <GraduationCap size={14} color={draft.ocupacion === v ? C.text : C.muted} />
+                )
+              }
+              selected={draft.ocupacion === v}
+              onPress={() => set({ ...draft, ocupacion: v })}
+            />
           ))}
         </Row>
       </View>
@@ -71,9 +86,7 @@ export function BasicSection({ draft, set }: Props) {
           placeholder="Ej: 27"
           keyboardType="numeric"
         />
-        <P muted style={{ fontSize: 13 }}>
-          Lo usamos para calcular tus velocidades en la trotadora.
-        </P>
+        <Small>Lo usamos para calcular tus velocidades en la trotadora.</Small>
       </View>
     </View>
   );
@@ -94,9 +107,10 @@ export function GoalsSection({ draft, set }: Props) {
           {DISCIPLINES.map((d) => (
             <Chip
               key={d}
-              label={`${DISCIPLINE_INFO[d].emoji} ${DISCIPLINE_INFO[d].nombre}`}
+              label={DISCIPLINE_INFO[d].nombre}
+              icon={<DisciplineIcon d={d} size={14} color={draft.objetivos.includes(d) ? DCOLOR[d] : C.muted} />}
               selected={draft.objetivos.includes(d)}
-              color={DISCIPLINE_INFO[d].color}
+              color={DCOLOR[d]}
               onPress={() => toggle(d)}
             />
           ))}
@@ -110,7 +124,7 @@ export function GoalsSection({ draft, set }: Props) {
               key={d}
               label={DISCIPLINE_INFO[d].nombre}
               selected={draft.principal === d}
-              color={DISCIPLINE_INFO[d].color}
+              color={DCOLOR[d]}
               onPress={() => set({ ...draft, principal: d })}
             />
           ))}
@@ -132,37 +146,54 @@ export function WeekSection({ draft, set }: Props) {
   const update = (i: number, patch: Partial<Draft['semana'][number]>) =>
     set({ ...draft, semana: draft.semana.map((d, j) => (j === i ? { ...d, ...patch } : d)) });
   return (
-    <View style={{ gap: 10 }}>
-      <P muted>
+    <View style={{ gap: 12 }}>
+      <Small>
         Marca los días en que puedes entrenar y cuántas horas tienes ocupadas con clases, estudio o trabajo. Las sesiones más
-        exigentes irán a los días más livianos.
-      </P>
-      {draft.semana.map((d, i) => (
-        <Card key={DIAS[i]} style={{ paddingVertical: 12, opacity: d.disponible ? 1 : 0.6 }}>
-          <Row style={{ justifyContent: 'space-between' }}>
+        exigentes irán a los días más livianos. Para que programemos la hora exacta, importa tu Google Calendar o una captura de
+        tu horario en Horario.
+      </Small>
+      <View style={{ borderRadius: 16, borderWidth: 1, borderColor: C.border, overflow: 'hidden' }}>
+        {draft.semana.map((d, i) => (
+          <View
+            key={DIAS[i]}
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              paddingVertical: 10,
+              paddingHorizontal: 14,
+              backgroundColor: C.surface2,
+              borderTopWidth: i ? 1 : 0,
+              borderTopColor: C.border,
+            }}
+          >
             <Pressable onPress={() => update(i, { disponible: !d.disponible })}>
-              <Row>
+              <Row gap={12}>
                 <View
                   style={{
                     width: 22,
                     height: 22,
-                    borderRadius: 6,
-                    borderWidth: 2,
-                    borderColor: d.disponible ? C.ok : C.border,
-                    backgroundColor: d.disponible ? C.ok : 'transparent',
+                    borderRadius: 7,
+                    borderWidth: 1.5,
+                    borderColor: d.disponible ? C.text : C.faint,
+                    backgroundColor: d.disponible ? C.text : 'transparent',
                     alignItems: 'center',
                     justifyContent: 'center',
                   }}
                 >
-                  {d.disponible ? <Text style={{ color: C.bg, fontWeight: '900', fontSize: 13 }}>✓</Text> : null}
+                  {d.disponible ? <Check size={14} color={C.bg} strokeWidth={3} /> : null}
                 </View>
-                <Text style={{ color: C.text, fontWeight: '700', fontSize: 15, width: 90 }}>{DIAS[i]}</Text>
+                <Text style={{ color: d.disponible ? C.text : C.faint, fontWeight: '500', fontSize: 15, width: 92 }}>{DIAS[i]}</Text>
               </Row>
             </Pressable>
-            <Stepper value={d.horasOcupadas} min={0} max={16} suffix=" h" onChange={(h) => update(i, { horasOcupadas: h })} />
-          </Row>
-        </Card>
-      ))}
+            {d.bloques !== undefined ? (
+              <Small style={{ paddingVertical: 9 }}>{d.horasOcupadas} h · desde tu horario</Small>
+            ) : (
+              <Stepper value={d.horasOcupadas} min={0} max={16} suffix=" h" onChange={(h) => update(i, { horasOcupadas: h })} />
+            )}
+          </View>
+        ))}
+      </View>
     </View>
   );
 }

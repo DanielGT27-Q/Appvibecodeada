@@ -7,11 +7,50 @@ export type Level = 0 | 1 | 2 | 3;
 export type Experience = 'principiante' | 'intermedio' | 'avanzado';
 export type Occupation = 'estudiante' | 'trabajo' | 'ambos';
 
+/** Bloque ocupado de un día, en horas 'HH:MM' (24 h). */
+export interface Busy {
+  inicio: string;
+  fin: string;
+  titulo?: string;
+}
+
+export type Momento = 'manana' | 'mediodia' | 'tarde' | 'noche' | 'cualquiera';
+
+export interface Horario {
+  /** Franja del día en la que se puede entrenar */
+  ventanaInicio: string;
+  ventanaFin: string;
+  /** Momento preferido para entrenar */
+  preferencia: Momento;
+  /** Minutos de margen antes y después (desplazamiento, ducha) */
+  margen: number;
+}
+
 /** Índice 0 = lunes ... 6 = domingo */
 export interface DayAvailability {
   disponible: boolean;
-  /** Horas de clase + estudio + trabajo ese día */
+  /** Horas de clase + estudio + trabajo ese día (si no hay bloques) */
   horasOcupadas: number;
+  /** Horario semanal fijo (clases, trabajo). Si existe, manda sobre horasOcupadas. */
+  bloques?: Busy[];
+}
+
+export interface CalendarImport {
+  fuente: 'enlace' | 'archivo';
+  url?: string;
+  importadoEn: string;
+  desde: string;
+  hasta: string;
+  /** Eventos ocupados por fecha (YYYY-MM-DD) */
+  eventos: Record<string, Busy[]>;
+  /** Eventos que parecen parciales o entregas */
+  alertas: { date: string; titulo: string }[];
+  totalEventos: number;
+}
+
+export interface Recordatorios {
+  activos: boolean;
+  minutosAntes: number;
 }
 
 export interface Profile {
@@ -25,6 +64,7 @@ export interface Profile {
   sesionesSemana: number;
   minutosMax: number;
   semana: DayAvailability[]; // length 7
+  horario?: Horario;
   creadoEn: string;
 }
 
@@ -66,6 +106,11 @@ export interface PlannedSession {
   expres: boolean;
   notas: string[];
   avisos: string[];
+  /** Hora programada 'HH:MM' */
+  hora?: string;
+  horaFin?: string;
+  /** true si la hora se calculó sin un horario real (sólo con horas ocupadas) */
+  horaAproximada?: boolean;
 }
 
 export interface DayPlan {
@@ -73,6 +118,8 @@ export interface DayPlan {
   weekday: number;
   disponible: boolean;
   horasOcupadas: number;
+  /** Bloques ocupados del día (horario semanal + calendario importado) */
+  bloques: Busy[];
   session: PlannedSession | null;
 }
 
@@ -117,4 +164,6 @@ export interface AppState {
   logs: SessionLog[];
   checkins: Record<string, Checkin>;
   weekFlags: Record<string, WeekFlags>;
+  calendario: CalendarImport | null;
+  recordatorios: Recordatorios;
 }

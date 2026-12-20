@@ -1,3 +1,4 @@
+process.env.TZ = 'America/Bogota'; // las pruebas de .ics asumen la hora de Colombia
 /* Pruebas del motor de personalización: `npm test` */
 import assert from 'node:assert/strict';
 import { CATALOG } from '../src/lib/catalog';
@@ -13,6 +14,10 @@ import {
   readinessScore,
 } from '../src/lib/engine';
 import type { AppState, Profile, SessionLog } from '../src/lib/types';
+import { DEFAULT_HORARIO, findSlot, formatRango, freeGaps, maxTrainable, toMin } from '../src/lib/time';
+import { parseICS } from '../src/lib/ics';
+import { buildReminders } from '../src/lib/reminders';
+import { parseVisionResponse } from '../src/lib/vision';
 
 let passed = 0;
 function test(name: string, fn: () => void) {
@@ -56,6 +61,8 @@ const base = (): AppState => ({
   logs: [],
   checkins: {},
   weekFlags: {},
+  calendario: null,
+  recordatorios: { activos: false, minutosAntes: 30 },
 });
 
 console.log('Motor de Ritmo');
@@ -164,6 +171,133 @@ test('todas las plantillas suman minutos > 0 y tienen bloques', () => {
     for (const l of [0, 1, 2, 3]) assert.ok(CATALOG.some((t) => t.discipline === d && t.level === l), `${d}-${l}`);
 });
 
+
+test('huecos: clases 7–12 y 14–16 dejan 12–14 y 16–22', () => {
+  const b = [{ inicio: '07:00', fin: '12:00' }, { inicio: '14:00', fin: '16:00' }];
+  const g = freeGaps(b, DEFAULT_HORARIO).map((x) => [x.a / 60, x.b / 60]);
+  assert.deepEqual(g, [[6, 7], [12, 14], [16, 22]]);
+  assert.equal(maxTrainable(b, DEFAULT_HORARIO), 360 - 40);
+});
+
+test('hora: prefiere la tarde y respeta el margen', () => {
+  const b = [{ inicio: '07:00', fin: '17:00' }];
+  const s = findSlot(b, { ...DEFAULT_HORARIO, preferencia: 'tarde' }, 45)!;
+  assert.equal(s.inicio, '17:30'); // 17:00 + 20 min de margen → 17:30 (múltiplo de 15 más cercano a las 17:30)
+  const m = findSlot(b, { ...DEFAULT_HORARIO, preferencia: 'manana' }, 30)!;
+  assert.equal(m.inicio, '17:30', 'antes de las 7 no caben 30 min + 40 de margen: pasa al siguiente hueco');
+  const corto = findSlot([{ inicio: '06:00', fin: '21:00' }], DEFAULT_HORARIO, 30);
+  assert.equal(corto, null);
+});
+
+test('plan con horario real: cada sesión tiene hora dentro de un hueco libre', () => {
+  const s = base();
+  s.profile = {
+    ...profile,
+    horario: { ...DEFAULT_HORARIO, preferencia: 'tarde' },
+    semana: profile.semana.map((d, i) => ({
+      ...d,
+      bloques: i < 5 ? [{ inicio: '07:00', fin: '13:00', titulo: 'Clases' }, { inicio: '15:00', fin: '18:00', titulo: 'Trabajo' }] : [],
+    })),
+  };
+  const plan = generateWeekPlan(s, ws, today);
+  for (const d of plan.days) {
+    if (!d.session) continue;
+    assert.ok(d.session.hora, `${d.date} sin hora`);
+    const a = toMin(d.session.hora!);
+    const b = toMin(d.session.horaFin!);
+    for (const x of d.bloques) assert.ok(b <= toMin(x.inicio) || a >= toMin(x.fin), `${d.date} choca con ${x.titulo}`);
+    assert.equal(d.session.horaAproximada, false);
+  }
+  assert.equal(plan.days[0].horasOcupadas, 9);
+});
+
+test('día sin hueco suficiente queda no disponible', () => {
+  const s = base();
+  s.profile = { ...profile, semana: profile.semana.map((d, i) => ({ ...d, bloques: i === 1 ? [{ inicio: '05:00', fin: '23:00' }] : [] })) };
+  const plan = generateWeekPlan(s, ws, today);
+  assert.equal(plan.days[1].session, null);
+  assert.ok(plan.notas.some((n) => n.startsWith('Martes')));
+});
+
+const ICS = [
+  'BEGIN:VCALENDAR',
+  'VERSION:2.0',
+  'X-WR-TIMEZONE:America/Bogota',
+  'BEGIN:VEVENT',
+  'UID:redes@x',
+  'SUMMARY:Redes y Servicios',
+  'DTSTART;TZID=America/Bogota:20261201T070000',
+  'DTEND;TZID=America/Bogota:20261201T082000',
+  'RRULE:FREQ=WEEKLY;BYDAY=TU,TH;UNTIL=20270131T235959Z',
+  'EXDATE;TZID=America/Bogota:20261224T070000',
+  'END:VEVENT',
+  'BEGIN:VEVENT',
+  'UID:redes@x',
+  'RECURRENCE-ID;TZID=America/Bogota:20261229T070000',
+  'SUMMARY:Redes (cambio de hora)',
+  'DTSTART;TZID=America/Bogota:20261229T100000',
+  'DTEND;TZID=America/Bogota:20261229T112000',
+  'END:VEVENT',
+  'BEGIN:VEVENT',
+  'UID:parcial@x',
+  'SUMMARY:Parcial de Bases de Datos',
+  'DTSTART;VALUE=DATE:20261223',
+  'DTEND;VALUE=DATE:20261224',
+  'END:VEVENT',
+  'BEGIN:VEVENT',
+  'UID:utc@x',
+  'SUMMARY:Reunión\\, grupo',
+  'DTSTART:20261222T200000Z',
+  'DURATION:PT1H30M',
+  'BEGIN:VALARM',
+  'TRIGGER:-PT10M',
+  'END:VALARM',
+  'END:VEVENT',
+  'BEGIN:VEVENT',
+  'UID:x@x',
+  'SUMMARY:Cancelado',
+  'STATUS:CANCELLED',
+  'DTSTART:20261222T150000Z',
+  'DTEND:20261222T160000Z',
+  'END:VEVENT',
+  'END:VCALENDAR',
+].join('\r\n');
+
+test('ICS: recurrencia semanal, excepción, instancia movida, UTC y día completo', () => {
+  const r = parseICS(ICS, '2026-12-21', '2027-01-03');
+  // Martes 22 y jueves 24 (excluido), martes 29 movido a las 10, jueves 31 normal
+  assert.deepEqual(r.eventos['2026-12-22']?.map((e) => e.inicio), ['07:00', '15:00']); // 20:00Z = 15:00 Bogotá
+  assert.equal(r.eventos['2026-12-22']![1].fin, '16:30');
+  assert.equal(r.eventos['2026-12-22']![1].titulo, 'Reunión, grupo');
+  assert.equal(r.eventos['2026-12-24'], undefined);
+  assert.deepEqual(r.eventos['2026-12-29']?.map((e) => e.inicio), ['10:00']);
+  assert.deepEqual(r.eventos['2026-12-31']?.map((e) => e.inicio), ['07:00']);
+  assert.deepEqual(r.alertas, [{ date: '2026-12-23', titulo: 'Parcial de Bases de Datos' }]);
+});
+
+test('recordatorios: uno por sesión futura, con la anticipación elegida', () => {
+  const s = base();
+  s.recordatorios = { activos: true, minutosAntes: 30 };
+  const now = new Date(2026, 11, 21, 0, 0);
+  const items = buildReminders(s, now, 7);
+  const plan = generateWeekPlan(s, ws, today);
+  assert.equal(items.length, plan.days.filter((d) => d.session).length);
+  const first = items[0];
+  const ses = plan.days.find((d) => d.session)!.session!;
+  const expected = new Date(2026, 11, 21 + plan.days.findIndex((d) => d.session), 0, 0);
+  expected.setMinutes(toMin(ses.hora!) - 30);
+  assert.equal(first.at.getTime(), expected.getTime());
+  assert.ok(first.title.startsWith('En 30 min:'));
+  assert.ok(first.body.includes(formatRango(ses.hora!, ses.horaFin!)));
+});
+
+test('visión: limpia y valida la respuesta del modelo', () => {
+  const r = parseVisionResponse(
+    'Aquí está: {"bloques":[{"dia":0,"inicio":"7:00","fin":"08:20","titulo":"Cálculo"},{"dia":9,"inicio":"07:00","fin":"08:00"},{"dia":2,"inicio":"10:00","fin":"09:00"}]}',
+  );
+  assert.deepEqual(r, [{ dia: 0, inicio: '07:00', fin: '08:20', titulo: 'Cálculo' }]);
+});
+
 // Imprime el plan de ejemplo
 const plan = generateWeekPlan(base(), ws, today);
 console.log('\nPlan de ejemplo (semana del', ws + '):');
@@ -171,7 +305,7 @@ for (const d of plan.days) {
   const s = d.session;
   console.log(
     `  ${['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'][d.weekday]} (${d.horasOcupadas} h) → ${
-      s ? `${s.discipline} · ${s.titulo} · ${s.minutos} min${s.expres ? ' (exprés)' : ''}` : 'descanso'
+      s ? `${s.hora ?? '--:--'} ${s.discipline} · ${s.titulo} · ${s.minutos} min${s.expres ? ' (exprés)' : ''}` : 'descanso'
     }`,
   );
 }

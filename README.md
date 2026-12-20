@@ -1,8 +1,8 @@
-# Ritmo 🏃🏋️💥⚡
+# Ritmo
 
 App móvil de entrenamiento que adapta las rutinas de **cardio, fuerza, potencia y velocidad** a cada persona y a su **carga académica y laboral**.
 
-Hecha con **Expo (React Native) + TypeScript + Expo Router**. Por ahora funciona 100% sin conexión: los datos se guardan en el teléfono con AsyncStorage.
+Hecha con **Expo (React Native) + TypeScript + Expo Router**, con íconos de `lucide-react-native` y gráficos en `react-native-svg`. Por ahora funciona 100% sin conexión: los datos se guardan en el teléfono con AsyncStorage.
 
 ---
 
@@ -42,8 +42,8 @@ Si el celular no conecta (por ejemplo, en la red de la universidad, que suele bl
 npx expo start --tunnel
 ```
 
-> 💡 Windows Firewall puede preguntar si permites a Node.js en redes privadas. Acepta.
-> 💡 Como el proyecto está en OneDrive, si `npm install` falla o va lento, pausa la sincronización de OneDrive mientras instala, o mueve el proyecto a una carpeta fuera de OneDrive (por ejemplo, `C:\dev\Appvibecodeada`).
+> Windows Firewall puede preguntar si permites a Node.js en redes privadas. Acepta.
+> Como el proyecto está en OneDrive, si `npm install` falla o va lento, pausa la sincronización de OneDrive mientras instala, o mueve el proyecto a una carpeta fuera de OneDrive (por ejemplo, `C:\dev\Appvibecodeada`).
 
 ### Otros comandos
 
@@ -54,9 +54,29 @@ npm run typecheck   # verificación de tipos (TypeScript)
 
 ---
 
+## Horario, Google Calendar y recordatorios
+
+En **Semana → Horario** (o **Perfil → Configurar horario**):
+
+1. **Google Calendar**: en Google Calendar desde el computador, ve a Configuración → elige tu calendario → *Integrar el calendario* → copia la **Dirección secreta en formato iCal** y pégala en la app. En el celular se sincroniza directo y se vuelve a leer una vez al día. En la versión web el navegador bloquea esa descarga: abre el enlace en otra pestaña (se descarga un `.ics`) y súbelo con **Subir archivo .ics**. También funciona con Outlook y Apple Calendar.
+   - Lee eventos recurrentes, excepciones y cambios de hora. Los eventos de día completo no ocupan horas.
+   - Si encuentra "Parcial", "Examen", "Quiz", "Entrega"…, la vista Semana propone marcarla como semana de exámenes.
+2. **Captura de tu horario**: la IA (API de Claude) convierte la imagen en bloques que revisas antes de guardar. Para activarla:
+   ```powershell
+   copy .env.example .env
+   ```
+   Pon tu clave en `EXPO_PUBLIC_ANTHROPIC_API_KEY` (de console.anthropic.com) y reinicia `npx expo start`. La clave queda dentro de la app: sirve para desarrollo; para publicar, esa llamada debe pasar por un backend.
+3. **Horario semanal fijo**: agrega o borra bloques a mano (clases, trabajo).
+4. **Cuándo prefieres entrenar**: mañana, mediodía, tarde o noche, la franja permitida y un margen antes/después (desplazamiento, ducha).
+5. **Recordatorios**: un aviso 10, 15, 30 o 60 min antes de cada sesión. En el celular llegan aunque la app esté cerrada (funcionan en Expo Go); en la web sólo con la pestaña abierta.
+
+El motor busca para cada sesión el hueco libre más cercano a tu momento preferido. Si el hueco es corto, recorta la sesión; si un día no tiene al menos 20 min libres, no programa nada ese día.
+
 ## Qué hace
 
 - **Onboarding** (4 pasos): experiencia, tiempo en 5 km, objetivos, sesiones por semana, minutos máximos por sesión y **semana tipo** (qué días puedes entrenar y cuántas horas de clase, estudio o trabajo tienes cada día).
+- **Calendario semanal**: en escritorio es una cuadrícula de 7 columnas con bloques de entrenamiento; al hacer clic en un bloque se despliega abajo la rutina completa. En móvil es una agenda vertical y cada bloque se despliega en su lugar.
+- **Diseño**: oscuro y minimalista, con anillos de progreso por disciplina, barra lateral en escritorio (≥ 900 px) y barra inferior en móvil. Animaciones de entrada, despliegue y presión con la API `Animated` de React Native.
 - **Plan semanal automático**:
   - Reparte las sesiones según tus objetivos (el principal pesa el doble).
   - Pone las sesiones más exigentes en los días con menos horas ocupadas.
@@ -79,10 +99,24 @@ src/
 │   ├── onboarding.tsx
 │   ├── (tabs)/             # Hoy · Semana · Progreso · Perfil
 │   └── sesion/[fecha].tsx  # Detalle y registro de una sesión
-├── components/             # UI reutilizable
+├── components/
+│   ├── WeekCalendar.tsx    # Calendario con eje de horas (escritorio) y agenda (móvil)
+│   ├── ScheduleEditor.tsx  # Editor del horario semanal fijo
+│   ├── ReminderSync.tsx    # Reprograma recordatorios y resincroniza el calendario
+│   ├── RoutineDetail.tsx   # Rutina completa como línea de tiempo
+│   ├── Ring.tsx            # Anillo de progreso (SVG animado)
+│   ├── anim.tsx            # FadeIn, Collapsible, PressableScale, Rotate
+│   └── ui.tsx              # Componentes base y layout responsivo
+├── theme.ts                # Colores y constantes de diseño
 └── lib/
     ├── catalog.ts          # Rutinas (4 disciplinas × 4 niveles)
-    ├── engine.ts           # Motor de personalización ⭐
+    ├── engine.ts           # Motor de personalización (incluye asignación de horas)
+    ├── time.ts             # Huecos libres y búsqueda de la mejor hora
+    ├── ics.ts              # Lector de calendarios iCal (.ics)
+    ├── vision.ts           # Horario desde captura (API de Claude)
+    ├── reminders.ts        # Qué avisar y cuándo
+    ├── notifications.ts    # Avisos en web (navegador)
+    ├── notifications.native.ts # Avisos en iOS/Android (expo-notifications)
     ├── store.tsx           # Estado global + persistencia (AsyncStorage)
     ├── dates.ts
     └── types.ts
@@ -92,10 +126,10 @@ scripts/test-engine.ts      # Pruebas del motor
 ## Siguientes pasos sugeridos
 
 1. **Backend y cuentas** con Supabase (PostgreSQL + Auth), para sincronizar entre dispositivos.
-2. **Calendario**: leer Google Calendar u Outlook para detectar parciales y entregas automáticamente.
+2. **Google Calendar con inicio de sesión (OAuth)** en lugar del enlace secreto, para no tener que copiar el enlace.
 3. **Wearables**: HealthKit (iOS) y Health Connect (Android) para sueño y HRV. Requieren un *development build* (`eas build --profile development`), porque Expo Go no los incluye.
-4. **Notificaciones** con recordatorios de check-in y de sesión (expo-notifications).
+4. **Notificación de check-in** por la mañana.
 5. **ML**: con datos reales, predecir la adherencia y ajustar la progresión (Python + scikit-learn).
 6. **Publicar**: `npx eas-cli@latest build` compila para Android e iOS en la nube, sin necesidad de un Mac.
 
-> ⚠️ Ritmo es una guía general y no reemplaza a un profesional de la salud.
+> Ritmo es una guía general y no reemplaza a un profesional de la salud.

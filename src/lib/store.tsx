@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { initialLevels } from './engine';
-import type { AppState, Checkin, Discipline, Level, Profile, SessionLog, WeekFlags } from './types';
+import type { AppState, CalendarImport, Checkin, Discipline, Level, Profile, Recordatorios, SessionLog, WeekFlags } from './types';
 
 const KEY = 'ritmo:state:v1';
 
@@ -12,6 +12,8 @@ export const EMPTY_STATE: AppState = {
   logs: [],
   checkins: {},
   weekFlags: {},
+  calendario: null,
+  recordatorios: { activos: false, minutosAntes: 30 },
 };
 
 interface Store {
@@ -23,6 +25,8 @@ interface Store {
   deleteLog: (id: string) => void;
   saveCheckin: (c: Checkin) => void;
   setWeekFlags: (weekStart: string, f: WeekFlags) => void;
+  setCalendario: (c: CalendarImport | null) => void;
+  setRecordatorios: (r: Recordatorios) => void;
   reset: () => void;
 }
 
@@ -70,11 +74,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const setWeekFlags = useCallback((weekStart: string, f: WeekFlags) => {
     setState((s) => ({ ...s, weekFlags: { ...s.weekFlags, [weekStart]: f } }));
   }, []);
+  const setCalendario = useCallback((c: CalendarImport | null) => setState((s) => ({ ...s, calendario: c })), []);
+  const setRecordatorios = useCallback((r: Recordatorios) => setState((s) => ({ ...s, recordatorios: r })), []);
   const reset = useCallback(() => setState(EMPTY_STATE), []);
 
   const value = useMemo(
-    () => ({ loaded, state, saveProfile, setLevel, addLog, deleteLog, saveCheckin, setWeekFlags, reset }),
-    [loaded, state, saveProfile, setLevel, addLog, deleteLog, saveCheckin, setWeekFlags, reset],
+    () => ({ loaded, state, saveProfile, setLevel, addLog, deleteLog, saveCheckin, setWeekFlags, setCalendario, setRecordatorios, reset }),
+    [loaded, state, saveProfile, setLevel, addLog, deleteLog, saveCheckin, setWeekFlags, setCalendario, setRecordatorios, reset],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

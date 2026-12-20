@@ -1,13 +1,12 @@
 import type { Discipline, Level, RoutineTemplate } from './types';
 
 export const LEVEL_NAMES = ['Fácil', 'Intermedio', 'Difícil', 'Modo Diablo'] as const;
-export const LEVEL_EMOJI = ['🟢', '🟡', '🔴', '😈'] as const;
 
-export const DISCIPLINE_INFO: Record<Discipline, { nombre: string; emoji: string; color: string }> = {
-  cardio: { nombre: 'Cardio', emoji: '🏃', color: '#3DDC97' },
-  fuerza: { nombre: 'Fuerza', emoji: '🏋️', color: '#FF5A36' },
-  potencia: { nombre: 'Potencia', emoji: '💥', color: '#FFB020' },
-  velocidad: { nombre: 'Velocidad', emoji: '⚡', color: '#4DA3FF' },
+export const DISCIPLINE_INFO: Record<Discipline, { nombre: string; largo: string }> = {
+  cardio: { nombre: 'Cardio', largo: 'Entrenamiento cardio' },
+  fuerza: { nombre: 'Fuerza', largo: 'Entrenamiento de fuerza' },
+  potencia: { nombre: 'Potencia', largo: 'Entrenamiento de potencia' },
+  velocidad: { nombre: 'Velocidad', largo: 'Entrenamiento de velocidad' },
 };
 
 /**

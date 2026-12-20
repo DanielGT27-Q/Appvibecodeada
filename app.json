@@ -22,7 +22,19 @@
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
-      "expo-router"
+      "expo-router",
+      [
+        "expo-notifications",
+        {
+          "color": "#7EE2B8"
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Ritmo necesita acceso a tus fotos para leer la captura de tu horario."
+        }
+      ]
     ],
     "scheme": "ritmo"
   }

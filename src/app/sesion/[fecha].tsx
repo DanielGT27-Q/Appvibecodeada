@@ -1,21 +1,19 @@
 import { router, useLocalSearchParams } from 'expo-router';
+import { CircleCheck, Flag } from 'lucide-react-native';
 import { useState } from 'react';
-import { Pressable, Text, TextInput, View } from 'react-native';
-import { Badge, Button, C, Card, H1, H2, Label, P, Row, Scale, Screen, Stepper } from '../../components/ui';
-import { DISCIPLINE_INFO, LEVEL_EMOJI, LEVEL_NAMES } from '../../lib/catalog';
+import { Text, TextInput, View } from 'react-native';
+import { Collapsible, FadeIn } from '../../components/anim';
+import { DisciplineIcon } from '../../components/icons';
+import { RoutineDetail } from '../../components/RoutineDetail';
+import { Bar, Button, Card, Label, P, Row, Scale, Screen, Small, Stepper } from '../../components/ui';
+import { SessionMeta } from '../../components/WeekCalendar';
+import { DISCIPLINE_INFO } from '../../lib/catalog';
 import { DIAS, formatShort, todayISO, weekdayOf } from '../../lib/dates';
 import { useSessionFor } from '../../lib/hooks';
 import { useStore } from '../../lib/store';
+import { C, DCOLOR } from '../../theme';
 
-const RPE_TEXT: Record<number, string> = {
-  1: 'Muy fácil',
-  3: 'Suave',
-  5: 'Moderado',
-  7: 'Duro',
-  8: 'Muy duro',
-  9: 'Casi al límite',
-  10: 'Al límite',
-};
+const RPE_TEXT = ['', 'Muy fácil', 'Muy fácil', 'Suave', 'Suave', 'Moderado', 'Moderado', 'Duro', 'Muy duro', 'Casi al límite', 'Al límite'];
 
 export default function Sesion() {
   const { fecha } = useLocalSearchParams<{ fecha: string }>();
@@ -32,14 +30,15 @@ export default function Sesion() {
 
   if (!session) {
     return (
-      <Screen>
-        <P>No hay sesión planificada para este día.</P>
+      <Screen maxWidth={760}>
+        <P muted>No hay sesión planificada para este día.</P>
       </Screen>
     );
   }
 
-  const info = DISCIPLINE_INFO[session.discipline];
+  const color = DCOLOR[session.discipline];
   const isFuture = date > today;
+  const canCheck = !existing && !isFuture;
   const doneCount = done.filter(Boolean).length;
 
   const save = () => {
@@ -60,128 +59,104 @@ export default function Sesion() {
   };
 
   return (
-    <Screen>
-      <View style={{ gap: 6 }}>
-        <Text style={{ color: info.color, fontWeight: '800' }}>
-          {info.emoji} {info.nombre.toUpperCase()} · {DIAS[weekdayOf(date)]} {formatShort(date)}
-        </Text>
-        <H1>{session.titulo}</H1>
-        <Row wrap>
-          <Badge text={`${LEVEL_EMOJI[session.level]} ${LEVEL_NAMES[session.level]}`} color={C.levels[session.level]} />
-          <Badge text={`⏱ ${session.minutos} min`} color={C.muted} />
-          <Badge text={`RPE objetivo ${session.rpeObjetivo}/10`} color={C.muted} />
-          {session.expres ? <Badge text="Exprés" color={C.warn} /> : null}
-        </Row>
-        <P muted>{session.enfoque}</P>
-      </View>
+    <Screen maxWidth={760}>
+      <FadeIn from={10}>
+        <View style={{ gap: 8 }}>
+          <Row>
+            <DisciplineIcon d={session.discipline} size={16} />
+            <Text style={{ color, fontWeight: '600', fontSize: 13 }}>
+              {DISCIPLINE_INFO[session.discipline].largo} · {DIAS[weekdayOf(date)]} {formatShort(date)}
+            </Text>
+          </Row>
+          <Text style={{ color: C.text, fontSize: 30, fontWeight: '700', letterSpacing: -0.6 }}>{session.titulo}</Text>
+          <SessionMeta s={session} />
+          <Small>{session.enfoque}</Small>
+        </View>
+      </FadeIn>
 
-      {session.notas.length ? (
-        <Card accent={C.warn}>
-          {session.notas.map((n) => (
-            <P key={n} style={{ fontSize: 14 }}>
-              • {n}
-            </P>
-          ))}
-        </Card>
-      ) : null}
-
-      {session.bloques.map((b, i) => (
-        <Pressable
-          key={`${b.nombre}-${i}`}
-          disabled={!!existing || isFuture}
-          onPress={() => setDone((d) => {
-            const copy = [...d];
-            copy[i] = !copy[i];
-            return copy;
-          })}
-        >
-          <Card style={{ opacity: done[i] ? 0.55 : 1 }}>
-            <Row style={{ alignItems: 'flex-start' }}>
-              <View
-                style={{
-                  width: 24,
-                  height: 24,
-                  borderRadius: 12,
-                  borderWidth: 2,
-                  borderColor: done[i] ? C.ok : C.border,
-                  backgroundColor: done[i] ? C.ok : 'transparent',
-                  marginTop: 2,
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                {done[i] ? <Text style={{ color: C.bg, fontWeight: '900', fontSize: 12 }}>✓</Text> : null}
-              </View>
-              <View style={{ flex: 1, gap: 4 }}>
-                <Row style={{ justifyContent: 'space-between' }}>
-                  <H2 style={{ fontSize: 16, flex: 1 }}>{b.nombre}</H2>
-                  <P muted style={{ fontSize: 13 }}>
-                    {b.min} min
-                  </P>
-                </Row>
-                {b.series || b.reps ? (
-                  <P style={{ color: info.color, fontWeight: '700' }}>
-                    {[b.series ? `${b.series} ${b.reps ? 'series' : 'rondas'}` : null, b.reps ? `× ${b.reps}` : null, b.descanso ? `· descanso ${b.descanso}` : null]
-                      .filter(Boolean)
-                      .join(' ')}
-                  </P>
-                ) : null}
-                {b.detalle ? <P muted>{b.detalle}</P> : null}
-              </View>
+      {canCheck ? (
+        <FadeIn delay={60}>
+          <View style={{ gap: 6 }}>
+            <Row style={{ justifyContent: 'space-between' }}>
+              <Label>Progreso de la sesión</Label>
+              <Small>
+                {doneCount}/{session.bloques.length} bloques
+              </Small>
             </Row>
-          </Card>
-        </Pressable>
-      ))}
-
-      {session.avisos.length ? (
-        <Card>
-          <Label>Seguridad</Label>
-          {session.avisos.map((a) => (
-            <P key={a} muted style={{ fontSize: 14 }}>
-              ⚠️ {a}
-            </P>
-          ))}
-        </Card>
+            <Bar value={doneCount / session.bloques.length} color={color} />
+          </View>
+        </FadeIn>
       ) : null}
+
+      <FadeIn delay={100}>
+        <Card style={{ padding: 22 }}>
+          <RoutineDetail
+            session={session}
+            done={canCheck ? done : undefined}
+            onToggle={
+              canCheck
+                ? (i) =>
+                    setDone((d) => {
+                      const c = [...d];
+                      c[i] = !c[i];
+                      return c;
+                    })
+                : undefined
+            }
+          />
+        </Card>
+      </FadeIn>
 
       {existing ? (
-        <Card accent={C.ok}>
-          <H2>✓ Sesión registrada</H2>
-          <P muted>
-            {existing.minutos} min · RPE {existing.rpe}/10 · {existing.bloquesHechos}/{existing.bloquesTotal} bloques
-          </P>
-          {existing.notas ? <P muted>“{existing.notas}”</P> : null}
-          <Button title="Borrar registro" variant="danger" onPress={() => deleteLog(existing.id)} />
-        </Card>
+        <FadeIn delay={140}>
+          <Card>
+            <Row gap={10}>
+              <CircleCheck size={20} color={C.ok} />
+              <P style={{ fontWeight: '600' }}>Sesión registrada</P>
+            </Row>
+            <Small>
+              {existing.minutos} min · RPE {existing.rpe}/10 · {existing.bloquesHechos}/{existing.bloquesTotal} bloques
+            </Small>
+            {existing.notas ? <Small>“{existing.notas}”</Small> : null}
+            <Button title="Borrar registro" variant="danger" onPress={() => deleteLog(existing.id)} />
+          </Card>
+        </FadeIn>
       ) : isFuture ? (
         <Card>
-          <P muted>Podrás registrar esta sesión el día que te toque.</P>
+          <Small>Podrás registrar esta sesión el día que te toque.</Small>
         </Card>
-      ) : !finishing ? (
-        <Button title={`Terminar sesión (${doneCount}/${session.bloques.length} bloques)`} onPress={() => setFinishing(true)} />
       ) : (
-        <Card>
-          <H2>¿Qué tan dura fue? (RPE)</H2>
-          <Scale value={rpe} onChange={setRpe} from={1} to={10} />
-          {rpe ? (
-            <P style={{ color: C.accent, fontWeight: '700' }}>
-              {RPE_TEXT[rpe] ?? RPE_TEXT[rpe - 1] ?? ''} · objetivo {session.rpeObjetivo}
-            </P>
-          ) : null}
-          <Row style={{ justifyContent: 'space-between' }}>
-            <Label>Duración real</Label>
-            <Stepper value={minutos} onChange={setMinutos} min={5} max={180} step={5} suffix=" min" />
-          </Row>
-          <TextInput
-            value={notas}
-            onChangeText={setNotas}
-            placeholder="Notas (opcional): pesos, sensaciones…"
-            placeholderTextColor="#5C6370"
-            multiline
-            style={{ backgroundColor: C.cardAlt, color: C.text, borderRadius: 10, padding: 12, minHeight: 70, fontSize: 15 }}
-          />
-          <Button title="Guardar sesión" disabled={rpe == null} onPress={save} />
-        </Card>
+        <FadeIn delay={140}>
+          <View style={{ gap: 12 }}>
+            {!finishing ? (
+              <Button title="Terminar sesión" icon={<Flag size={15} color={C.bg} />} onPress={() => setFinishing(true)} />
+            ) : null}
+            <Collapsible open={finishing}>
+              <Card>
+                <P style={{ fontWeight: '600' }}>¿Qué tan dura fue?</P>
+                <Small>Esfuerzo percibido (RPE) de 1 a 10. Objetivo de hoy: {session.rpeObjetivo}.</Small>
+                <Scale value={rpe} onChange={setRpe} from={1} to={10} color={color} />
+                <Small color={rpe ? color : C.muted}>{rpe ? RPE_TEXT[rpe] : ' '}</Small>
+                <Row style={{ justifyContent: 'space-between' }}>
+                  <Label>Duración real</Label>
+                  <Stepper value={minutos} onChange={setMinutos} min={5} max={180} step={5} suffix=" min" />
+                </Row>
+                <TextInput
+                  value={notas}
+                  onChangeText={setNotas}
+                  placeholder="Notas (opcional): pesos, sensaciones…"
+                  placeholderTextColor={C.faint}
+                  multiline
+                  style={{ backgroundColor: C.surface2, color: C.text, borderRadius: 12, padding: 12, minHeight: 72, fontSize: 15, borderWidth: 1, borderColor: C.border }}
+                />
+                <Row>
+                  <Button title="Cancelar" variant="secondary" onPress={() => setFinishing(false)} style={{ flex: 1 }} />
+                  <Button title="Guardar sesión" disabled={rpe == null} onPress={save} style={{ flex: 2 }} />
+                </Row>
+              </Card>
+            </Collapsible>
+          </View>
+        </FadeIn>
       )}
     </Screen>
   );

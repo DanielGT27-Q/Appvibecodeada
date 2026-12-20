@@ -9,10 +9,12 @@
  * 4. Progresión: sugiere subir o bajar de nivel a partir del RPE registrado.
  */
 import { CATALOG, LEVEL_NAMES, RECOVERY_TEMPLATE, templatesFor } from './catalog';
-import { addDays, daysBetween, startOfWeek, weekdayOf } from './dates';
+import { addDays, DIAS, daysBetween, startOfWeek, weekdayOf } from './dates';
+import { approxBlocks, busyHours, DEFAULT_HORARIO, findSlot, maxTrainable } from './time';
 import type {
   AppState,
   Block,
+  Busy,
   Checkin,
   DayPlan,
   Discipline,
@@ -253,19 +255,39 @@ function assignmentCost(days: number[], ts: RoutineTemplate[], busy: number[]): 
   return cost;
 }
 
+/**
+ * Bloques ocupados de una fecha: horario semanal fijo + eventos del calendario importado.
+ * Si el usuario sólo indicó horas ocupadas, se aproxima un bloque desde las 7:00.
+ */
+export function dayBusy(state: AppState, date: string): { bloques: Busy[]; horas: number; real: boolean } {
+  const tpl = state.profile?.semana[weekdayOf(date)];
+  const cal = state.calendario;
+  const inCal = !!cal && date >= cal.desde && date <= cal.hasta;
+  const hasTpl = tpl?.bloques !== undefined;
+  if (inCal || hasTpl) {
+    const bloques = [...(tpl?.bloques ?? []), ...(inCal ? (cal!.eventos[date] ?? []) : [])];
+    return { bloques, horas: busyHours(bloques), real: true };
+  }
+  const horas = tpl?.horasOcupadas ?? 0;
+  return { bloques: approxBlocks(horas), horas, real: false };
+}
+
 export function generateWeekPlan(state: AppState, weekStart: string, today: string): WeekPlan {
   const p = state.profile;
-  const days: DayPlan[] = Array.from({ length: 7 }, (_, i) => ({
-    date: addDays(weekStart, i),
-    weekday: i,
-    disponible: p?.semana[i]?.disponible ?? false,
-    horasOcupadas: p?.semana[i]?.horasOcupadas ?? 0,
-    session: null,
-  }));
+  const horario = p?.horario ?? DEFAULT_HORARIO;
+  const notas: string[] = [];
+  const dayInfo = Array.from({ length: 7 }, (_, i) => dayBusy(state, addDays(weekStart, i)));
+  const days: DayPlan[] = dayInfo.map((b, i) => {
+    let disponible = p?.semana[i]?.disponible ?? false;
+    if (disponible && maxTrainable(b.bloques, horario) < 20) {
+      disponible = false;
+      notas.push(`${DIAS[i]}: no hay un hueco libre de al menos 20 min para entrenar.`);
+    }
+    return { date: addDays(weekStart, i), weekday: i, disponible, horasOcupadas: b.horas, bloques: b.bloques, session: null };
+  });
   if (!p) return { weekStart, days, notas: [], factorVolumen: 1 };
 
   const flags = state.weekFlags[weekStart] ?? { examenes: false, pesada: false };
-  const notas: string[] = [];
   let factor = 1;
   let maxLevel: Level = 3;
   const available = days.filter((d) => d.disponible).map((d) => d.weekday);
@@ -326,17 +348,29 @@ export function generateWeekPlan(state: AppState, weekStart: string, today: stri
     let minutesAvailable = p.minutosMax;
     if (day.horasOcupadas >= 10) minutesAvailable = Math.min(minutesAvailable, 25);
     else if (day.horasOcupadas >= 8) minutesAvailable = Math.round(minutesAvailable * 0.75);
+    const gap = maxTrainable(day.bloques, horario);
+    const limitedByGap = gap < minutesAvailable;
+    minutesAvailable = Math.min(minutesAvailable, gap);
     const full = fullMinutes(c.template);
     const fixed = c.template.bloques.filter((b) => !b.escalable).reduce((s, b) => s + b.min, 0);
     const timeFactor = full <= minutesAvailable ? 1 : Math.max(0, minutesAvailable - fixed) / Math.max(1, full - fixed);
     if (timeFactor < 1) {
       extra.push(
-        minutesAvailable < p.minutosMax
-          ? `Día de ${day.horasOcupadas} h ocupadas: versión de ${minutesAvailable} min.`
-          : `Recortada para caber en tus ${p.minutosMax} min.`,
+        limitedByGap
+          ? `Tu hueco libre más largo deja ${gap} min para entrenar: versión recortada.`
+          : minutesAvailable < p.minutosMax
+            ? `Día de ${day.horasOcupadas} h ocupadas: versión de ${minutesAvailable} min.`
+            : `Recortada para caber en tus ${p.minutosMax} min.`,
       );
     }
-    day.session = buildSession(c.template, day.date, Math.min(factor, timeFactor), p.tiempo5k, extra);
+    const session = buildSession(c.template, day.date, Math.min(factor, timeFactor), p.tiempo5k, extra);
+    const slot = findSlot(day.bloques, horario, session.minutos);
+    if (slot) {
+      session.hora = slot.inicio;
+      session.horaFin = slot.fin;
+      session.horaAproximada = !dayInfo[wd].real;
+    }
+    day.session = session;
   });
 
   return { weekStart, days, notas, factorVolumen: factor };
@@ -357,22 +391,32 @@ export function readinessLabel(score: number): { texto: string; color: string } 
 }
 
 export function adaptForToday(s: PlannedSession, c: Checkin | undefined, p: Profile): PlannedSession {
+  const keepTime = (x: PlannedSession): PlannedSession => {
+    if (!s.hora) return x;
+    const start = s.hora;
+    const [h, m] = start.split(':').map(Number);
+    const end = h * 60 + m + x.minutos;
+    const horaFin = `${String(Math.floor(end / 60)).padStart(2, '0')}:${String(end % 60).padStart(2, '0')}`;
+    return { ...x, hora: start, horaFin, horaAproximada: s.horaAproximada };
+  };
   if (!c) return s;
   const score = readinessScore(c);
   if (score < 40) {
-    return {
+    return keepTime({
       ...buildSession(RECOVERY_TEMPLATE, s.date, 1, p.tiempo5k),
       notas: [`Disponibilidad baja (${score}/100): cambiamos "${s.titulo}" por recuperación activa.`],
-    };
+    });
   }
   if (score < 55 && s.level > 0) {
     const lower = (s.level - 1) as Level;
     const t = templatesFor(s.discipline, lower)[0];
     if (t) {
-      return buildSession(t, s.date, 0.8, p.tiempo5k, [
-        ...s.notas,
-        `Disponibilidad ${score}/100: bajamos a ${LEVEL_NAMES[lower]} con 20% menos volumen.`,
-      ]);
+      return keepTime(
+        buildSession(t, s.date, 0.8, p.tiempo5k, [
+          ...s.notas,
+          `Disponibilidad ${score}/100: bajamos a ${LEVEL_NAMES[lower]} con 20% menos volumen.`,
+        ]),
+      );
     }
   }
   if (score < 55) {
@@ -432,4 +476,23 @@ export function progressionSuggestions(state: AppState): Suggestion[] {
 export function todaySession(state: AppState, date: string): PlannedSession | null {
   const plan = generateWeekPlan(state, startOfWeek(date), date);
   return plan.days[weekdayOf(date)].session;
+}
+
+/**
+ * Progreso hacia el siguiente nivel (0..1): sesiones completas y cómodas
+ * registradas en el nivel actual, sobre las 4 que se necesitan para subir.
+ */
+export function levelProgress(state: AppState, d: Discipline): number {
+  const level = state.levels[d];
+  if (level === 3) return 1;
+  const target = CATALOG.find((t) => t.discipline === d && t.level === level)?.rpeObjetivo ?? 7;
+  const good = state.logs.filter(
+    (l) =>
+      l.discipline === d &&
+      l.level === level &&
+      l.templateId !== RECOVERY_TEMPLATE.id &&
+      l.rpe <= target &&
+      (l.bloquesTotal ? l.bloquesHechos / l.bloquesTotal : 1) >= 0.9,
+  ).length;
+  return Math.min(4, good) / 4;
 }
