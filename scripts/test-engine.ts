@@ -14,7 +14,7 @@ import {
   readinessScore,
 } from '../src/lib/engine';
 import type { AppState, Profile, SessionLog } from '../src/lib/types';
-import { DEFAULT_HORARIO as BASE_H, expandBusy, findSlot, formatRango, freeGaps, maxTrainable, toMin, travel } from '../src/lib/time';
+import { DEFAULT_HORARIO as BASE_H, findConflict, expandBusy, findSlot, formatRango, freeGaps, maxTrainable, toMin, travel } from '../src/lib/time';
 const DEFAULT_HORARIO = { ...BASE_H, margen: 20 };
 import { parseICS } from '../src/lib/ics';
 import { buildReminders } from '../src/lib/reminders';
@@ -64,6 +64,7 @@ const base = (): AppState => ({
   weekFlags: {},
   calendario: null,
   recordatorios: { activos: false, minutosAntes: 30 },
+  overrides: {},
 });
 
 console.log('Motor de Ritmo');
@@ -335,6 +336,39 @@ test('recalcular: mañana vs noche cambia la hora de las sesiones', () => {
   const noche = conPref('noche');
   assert.ok(manana.every((h) => toMin(h) < 9 * 60 - 45), `mañana: ${manana}`);
   assert.ok(noche.every((h) => toMin(h) >= 19 * 60), `noche: ${noche}`);
+});
+
+
+test('mover a mano: cambia hora y día, y se puede deshacer', () => {
+  const s = base();
+  const plan = generateWeekPlan(s, ws, today);
+  const from = plan.days.find((d) => d.session)!;
+  const libre = plan.days.find((d) => !d.session)!;
+  const key = `${from.date}|${from.session!.templateId}`;
+  s.overrides = { [key]: { from: from.date, templateId: from.session!.templateId, to: libre.date, hora: '06:45' } };
+  const p2 = generateWeekPlan(s, ws, today);
+  const moved = p2.days.find((d) => d.date === libre.date)!.session!;
+  assert.equal(moved.hora, '06:45');
+  assert.equal(toMin(moved.horaFin!) - toMin('06:45'), moved.minutos);
+  assert.ok(moved.horaManual && moved.overrideKey === key);
+  assert.equal(p2.days.find((d) => d.date === from.date)!.session, null);
+  // No se puede mover encima de otra sesión
+  const otra = p2.days.find((d) => d.session && d.date !== libre.date)!;
+  s.overrides = { [key]: { from: from.date, templateId: from.session!.templateId, to: otra.date, hora: '06:45' } };
+  assert.equal(generateWeekPlan(s, ws, today).days.find((d) => d.date === from.date)!.session?.templateId, from.session!.templateId);
+  s.overrides = {};
+  assert.equal(generateWeekPlan(s, ws, today).days.find((d) => d.date === from.date)!.session?.hora, from.session!.hora);
+});
+
+test('choques: clase directa, trayecto y margen', () => {
+  const day = {
+    bloques: [{ inicio: '10:00', fin: '12:00', titulo: 'Redes' }],
+    ocupadoConTrayectos: [{ inicio: '09:20', fin: '12:40' }],
+  };
+  assert.match(findConflict(day, toMin('11:00'), toMin('11:45'), 15)!, /Choca con Redes/);
+  assert.match(findConflict(day, toMin('08:45'), toMin('09:30'), 15)!, /trayecto de Redes/);
+  assert.match(findConflict(day, toMin('08:30'), toMin('09:10'), 15)!, /margen/);
+  assert.equal(findConflict(day, toMin('07:00'), toMin('08:00'), 15), null);
 });
 
 // Imprime el plan de ejemplo

@@ -1,20 +1,41 @@
 import { router } from 'expo-router';
-import { CalendarClock, ChevronDown, Clock, Moon, Play, X } from 'lucide-react-native';
-import { useEffect, useState } from 'react';
-import { Text, View } from 'react-native';
+import { CalendarClock, ChevronDown, Clock, Hand, Info, Moon, Pin, Play, RotateCcw, X } from 'lucide-react-native';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { PanResponder, Platform, ScrollView, Text, View } from 'react-native';
 import { DISCIPLINE_INFO, LEVEL_NAMES } from '../lib/catalog';
 import { DIAS, DIAS_CORTOS, fromISO } from '../lib/dates';
-import { formatHora, formatRango, mergeBusy, toMin } from '../lib/time';
-import type { Busy, DayPlan, Horario, PlannedSession } from '../lib/types';
+import { findConflict, formatHora, formatRango, fromMin, mergeBusy, toMin } from '../lib/time';
+import type { Busy, DayPlan, Horario, PlannedSession, SessionOverride } from '../lib/types';
 import { C, DCOLOR, R } from '../theme';
 import { Collapsible, FadeIn, PressableScale, Rotate } from './anim';
 import { DisciplineIcon } from './icons';
 import { RoutineDetail } from './RoutineDetail';
-import { Button, IconButton, LevelBars, Pill, Row, Small, useWide } from './ui';
+import { Button, IconButton, LevelBars, Pill, Row, Small, TimeStepper, useWide } from './ui';
 
 export type CalendarDay = DayPlan & { session: PlannedSession | null; hecha: boolean };
 
 const HOUR = 42;
+
+interface Actions {
+  margen: number;
+  onMove: (o: SessionOverride) => void;
+  onReset: (key: string) => void;
+}
+const ActionsCtx = createContext<Actions>({ margen: 15, onMove: () => {}, onReset: () => {} });
+
+/** Día en que el plan automático puso la sesión (para guardar el ajuste manual). */
+const originOf = (day: CalendarDay) => (day.session?.overrideKey ? day.session.overrideKey.split('|')[0] : day.date);
+
+/** Valida y guarda un cambio de hora/día. Devuelve el mensaje de error o null. */
+function tryMove(days: CalendarDay[], from: CalendarDay, toIndex: number, start: number, a: Actions): string | null {
+  const s = from.session!;
+  const target = days[toIndex];
+  if (target.date !== from.date && target.session) return `El ${DIAS[target.weekday].toLowerCase()} ya tiene un entrenamiento.`;
+  const err = findConflict(target, start, start + s.minutos, a.margen);
+  if (err) return err;
+  a.onMove({ from: originOf(from), templateId: s.templateId, to: target.date, hora: fromMin(start) });
+  return null;
+}
 
 /** Rango de horas visible: la ventana de entrenamiento ampliada a los bloques del día. */
 function visibleRange(days: CalendarDay[], h: Horario): { lo: number; hi: number } {
@@ -39,21 +60,49 @@ export function WeekCalendar({
   today,
   horario,
   onPanelOpen,
+  onMove,
+  onReset,
 }: {
   days: CalendarDay[];
   today: string;
   horario: Horario;
   onPanelOpen?: (y: number) => void;
+  onMove: (o: SessionOverride) => void;
+  onReset: (key: string) => void;
 }) {
   const wide = useWide();
+  const [vista, setVista] = useState<'agenda' | 'calendario'>('agenda');
   const [open, setOpen] = useState<string | null>(null);
   useEffect(() => setOpen(null), [days[0]?.date]);
   const toggle = (d: string) => setOpen((o) => (o === d ? null : d));
   const range = visibleRange(days, horario);
-  return wide ? (
-    <TimeGrid days={days} today={today} open={open} toggle={toggle} range={range} onPanelOpen={onPanelOpen} />
-  ) : (
-    <Agenda days={days} today={today} open={open} toggle={toggle} range={range} />
+  return (
+    <ActionsCtx.Provider value={{ margen: horario.margen, onMove, onReset }}>
+      {wide ? (
+        <TimeGrid days={days} today={today} open={open} toggle={toggle} range={range} onPanelOpen={onPanelOpen} />
+      ) : (
+        <View style={{ gap: 12 }}>
+          <Row gap={0} style={{ backgroundColor: C.surface, borderRadius: R.pill, borderWidth: 1, borderColor: C.border, padding: 3, alignSelf: 'center' }}>
+            {(['agenda', 'calendario'] as const).map((v) => (
+              <PressableScale key={v} onPress={() => setVista(v)} scaleTo={0.95}>
+                <View style={{ paddingVertical: 7, paddingHorizontal: 18, borderRadius: R.pill, backgroundColor: vista === v ? C.surface3 : 'transparent' }}>
+                  <Text style={{ color: vista === v ? C.text : C.muted, fontWeight: '600', fontSize: 13 }}>{v === 'agenda' ? 'Agenda' : 'Calendario'}</Text>
+                </View>
+              </PressableScale>
+            ))}
+          </Row>
+          {vista === 'agenda' ? (
+            <Agenda days={days} today={today} open={open} toggle={toggle} range={range} />
+          ) : (
+            <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={{ minWidth: 820 }}>
+              <View style={{ width: 820 }}>
+                <TimeGrid days={days} today={today} open={open} toggle={toggle} range={range} onPanelOpen={onPanelOpen} compact />
+              </View>
+            </ScrollView>
+          )}
+        </View>
+      )}
+    </ActionsCtx.Provider>
   );
 }
 
@@ -66,6 +115,7 @@ function TimeGrid({
   toggle,
   range,
   onPanelOpen,
+  compact,
 }: {
   days: CalendarDay[];
   today: string;
@@ -73,10 +123,32 @@ function TimeGrid({
   toggle: (d: string) => void;
   range: { lo: number; hi: number };
   onPanelOpen?: (y: number) => void;
+  compact?: boolean;
 }) {
   const selected = days.find((d) => d.date === open && d.session) ?? null;
   const [shown, setShown] = useState<CalendarDay | null>(selected);
   const [panelY, setPanelY] = useState(0);
+  const [colW, setColW] = useState(120);
+  const [dragging, setDragging] = useState<string | null>(null);
+  const [msg, setMsg] = useState<{ texto: string; ok: boolean; id: number } | null>(null);
+  const actions = useContext(ActionsCtx);
+  useEffect(() => {
+    if (!msg) return;
+    const t = setTimeout(() => setMsg(null), 4000);
+    return () => clearTimeout(t);
+  }, [msg]);
+  const drop = (from: CalendarDay, toIndex: number, start: number) => {
+    const s = from.session!;
+    const fromIndex = days.indexOf(from);
+    if (toIndex === fromIndex && fromMin(start) === s.hora) return;
+    const err = tryMove(days, from, toIndex, start, actions);
+    const to = days[toIndex];
+    setMsg(
+      err
+        ? { texto: err, ok: false, id: Date.now() }
+        : { texto: `${s.titulo} movido al ${DIAS[to.weekday].toLowerCase()} a las ${formatHora(fromMin(start))}`, ok: true, id: Date.now() },
+    );
+  };
   useEffect(() => {
     if (selected) {
       setShown(selected);
@@ -93,6 +165,24 @@ function TimeGrid({
 
   return (
     <View style={{ gap: 16 }}>
+      {msg ? (
+        <FadeIn key={msg.id} from={-6}>
+          <Row
+            gap={10}
+            style={{
+              paddingVertical: 10,
+              paddingHorizontal: 14,
+              borderRadius: R.md,
+              borderWidth: 1,
+              borderColor: (msg.ok ? C.ok : C.danger) + '55',
+              backgroundColor: (msg.ok ? C.ok : C.danger) + '14',
+            }}
+          >
+            <Info size={15} color={msg.ok ? C.ok : C.danger} />
+            <Text style={{ color: C.text, fontSize: 14, flex: 1 }}>{msg.texto}</Text>
+          </Row>
+        </FadeIn>
+      ) : null}
       <View style={{ backgroundColor: C.surface, borderRadius: R.lg, borderWidth: 1, borderColor: C.border, padding: 16, paddingLeft: 8 }}>
         {/* Encabezados */}
         <View style={{ flexDirection: 'row', marginBottom: 12 }}>
@@ -116,6 +206,7 @@ function TimeGrid({
               </Text>
             ))}
           </View>
+          <View style={{ flex: 1, flexDirection: 'row' }} onLayout={(e) => setColW(e.nativeEvent.layout.width / 7)}>
           {days.map((d, i) => {
             const isToday = d.date === today;
             return (
@@ -163,15 +254,33 @@ function TimeGrid({
                   </View>
                 ) : null}
                 {d.session ? (
-                  <FadeIn delay={i * 60} from={6} style={sessionPos(d.session, lo)}>
-                    <SessionBlock day={d} active={open === d.date} onPress={() => toggle(d.date)} />
+                  <FadeIn delay={i * 60} from={6} style={[sessionPos(d.session, lo), { zIndex: dragging === d.date ? 100 : 20 }]}>
+                    <DraggableSession
+                      day={d}
+                      index={i}
+                      days={days}
+                      lo={lo}
+                      hi={hi}
+                      colW={colW}
+                      active={open === d.date}
+                      onPress={() => toggle(d.date)}
+                      onDrop={drop}
+                      onDragChange={(on) => setDragging(on ? d.date : null)}
+                    />
                   </FadeIn>
                 ) : null}
               </View>
             );
           })}
+          </View>
         </View>
         <Row gap={16} style={{ paddingLeft: 52, paddingTop: 12 }} wrap>
+          <Row gap={6}>
+            <Hand size={12} color={C.muted} />
+            <Small style={{ fontSize: 11 }}>
+              {compact ? 'Mantén presionado un entrenamiento y arrástralo para cambiar su hora o su día' : 'Arrastra un entrenamiento para cambiar su hora o su día'}
+            </Small>
+          </Row>
           <Legend color={C.surface2} border={C.border} label="Clases y trabajo" />
           <Legend color="rgba(255,255,255,0.02)" border="rgba(255,255,255,0.18)" dashed label="Trayectos" />
           <Legend color={C.text + '30'} border={C.text + '66'} label="Entrenamiento" />
@@ -180,7 +289,7 @@ function TimeGrid({
 
       <View onLayout={(e) => setPanelY(e.nativeEvent.layout.y)}>
         <Collapsible open={!!selected}>
-          {shown?.session ? <DetailPanel key={shown.date} day={shown} onClose={() => toggle(shown.date)} /> : <View />}
+          {shown?.session ? <DetailPanel key={shown.date} day={shown} onClose={() => toggle(shown.date)} compact={compact} /> : <View />}
         </Collapsible>
       </View>
     </View>
@@ -251,38 +360,170 @@ function sessionPos(s: PlannedSession, lo: number) {
   };
 }
 
-function SessionBlock({ day, active, onPress }: { day: CalendarDay; active: boolean; onPress: () => void }) {
+/** Bloque de entrenamiento que se puede tocar (desplegar) o arrastrar (cambiar hora/día). */
+function DraggableSession({
+  day,
+  index,
+  days,
+  lo,
+  hi,
+  colW,
+  active,
+  onPress,
+  onDrop,
+  onDragChange,
+}: {
+  day: CalendarDay;
+  index: number;
+  days: CalendarDay[];
+  lo: number;
+  hi: number;
+  colW: number;
+  active: boolean;
+  onPress: () => void;
+  onDrop: (from: CalendarDay, toIndex: number, start: number) => void;
+  onDragChange: (on: boolean) => void;
+}) {
   const s = day.session!;
+  const { margen } = useContext(ActionsCtx);
+  const start = s.hora ? toMin(s.hora) : lo;
+  const [drag, setDrag] = useState<{ col: number; st: number } | null>(null);
+  // Evita que soltar después de arrastrar cuente como un toque
+  const justDragged = useRef(false);
+  // En pantallas táctiles: mantener presionado ~250 ms antes de arrastrar (si no, se desplaza la página)
+  const touchStart = useRef<number | null>(null);
+  const [armed, setArmed] = useState(false);
+  const armTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // null = mouse (arrastra de inmediato) · -1 = toque cancelado (era un desplazamiento)
+  const canDrag = () => touchStart.current == null || (touchStart.current > 0 && Date.now() - touchStart.current >= 250);
+
+  // Valores recientes para los manejadores del PanResponder (que se crea una sola vez)
+  const live = useRef({ start, index, lo, hi, colW, minutos: s.minutos, day, onDrop, onDragChange });
+  live.current = { start, index, lo, hi, colW, minutos: s.minutos, day, onDrop, onDragChange };
+  const target = (dx: number, dy: number) => {
+    const v = live.current;
+    const col = Math.max(0, Math.min(6, v.index + Math.round(dx / v.colW)));
+    const st = Math.max(v.lo, Math.min(v.hi - v.minutos, v.start + Math.round(((dy / HOUR) * 60) / 15) * 15));
+    return { col, st };
+  };
+  const canDragRef = useRef(canDrag);
+  canDragRef.current = canDrag;
+  const endTouchRef = useRef(() => {});
+  const endTouch = () => {
+    touchStart.current = null;
+    if (armTimer.current) clearTimeout(armTimer.current);
+    setArmed(false);
+  };
+  endTouchRef.current = endTouch;
+  const pan = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => false,
+      onMoveShouldSetPanResponderCapture: (_, g) => (Math.abs(g.dx) > 4 || Math.abs(g.dy) > 4) && canDragRef.current(),
+      onMoveShouldSetPanResponder: (_, g) => (Math.abs(g.dx) > 4 || Math.abs(g.dy) > 4) && canDragRef.current(),
+      onPanResponderGrant: () => {
+        setDrag({ col: live.current.index, st: live.current.start });
+        live.current.onDragChange(true);
+      },
+      onPanResponderMove: (_, g) => setDrag(target(g.dx, g.dy)),
+      onPanResponderRelease: (_, g) => {
+        const t = target(g.dx, g.dy);
+        justDragged.current = true;
+        setTimeout(() => (justDragged.current = false), 350);
+        setDrag(null);
+        live.current.onDragChange(false);
+        live.current.onDrop(live.current.day, t.col, t.st);
+        endTouchRef.current();
+      },
+      onPanResponderTerminate: () => {
+        setDrag(null);
+        live.current.onDragChange(false);
+        endTouchRef.current();
+      },
+      onPanResponderTerminationRequest: () => false,
+    }),
+  ).current;
+
   const color = DCOLOR[s.discipline];
+  const moving = !!drag && (drag.col !== index || drag.st !== start);
+  const conflict =
+    drag && moving
+      ? drag.col !== index && days[drag.col].session
+        ? 'Ocupado'
+        : findConflict(days[drag.col], drag.st, drag.st + s.minutos, margen)
+      : null;
+  const bad = !!conflict;
+  const web =
+    Platform.OS === 'web'
+      ? ({ userSelect: 'none', cursor: drag ? 'grabbing' : 'grab', touchAction: armed || drag ? 'none' : 'pan-x pan-y' } as object)
+      : {};
+
   return (
-    <PressableScale onPress={onPress} scaleTo={0.96} style={{ flex: 1 }}>
-      {({ hovered }) => (
-        <View
-          style={{
-            height: '100%',
-            borderRadius: 8,
-            paddingVertical: 6,
-            paddingHorizontal: 8,
-            gap: 2,
-            backgroundColor: active ? color + '40' : hovered ? color + '30' : color + '22',
-            borderWidth: 1,
-            borderColor: active ? color : color + '66',
-            overflow: 'hidden',
-          }}
-        >
-          <Row gap={5}>
-            <DisciplineIcon d={s.discipline} size={12} />
-            <Text numberOfLines={1} style={{ color, fontSize: 11, fontWeight: '600', flex: 1 }}>
-              {s.hora ? formatHora(s.hora) : DISCIPLINE_INFO[s.discipline].nombre}
+    <View
+      {...pan.panHandlers}
+      onTouchStart={() => {
+        touchStart.current = Date.now();
+        armTimer.current = setTimeout(() => setArmed(true), 250);
+      }}
+      onTouchMove={() => {
+        // Si se mueve antes de mantener presionado, es un desplazamiento: no se arma el arrastre
+        if (!armed && touchStart.current != null && touchStart.current > 0 && Date.now() - touchStart.current < 250) {
+          if (armTimer.current) clearTimeout(armTimer.current);
+          touchStart.current = -1;
+        }
+      }}
+      onTouchEnd={() => {
+        if (!drag) endTouch();
+      }}
+      style={[
+        { flex: 1 },
+        drag
+          ? {
+              transform: [{ translateX: (drag.col - index) * colW }, { translateY: ((drag.st - start) / 60) * HOUR }],
+              zIndex: 50,
+            }
+          : null,
+        web,
+      ]}
+    >
+      <PressableScale
+        onPress={() => {
+          if (!justDragged.current) onPress();
+        }}
+        scaleTo={0.96}
+        style={{ flex: 1 }}
+      >
+        {({ hovered }) => (
+          <View
+            style={{
+              height: '100%',
+              borderRadius: 8,
+              paddingVertical: 6,
+              paddingHorizontal: 8,
+              gap: 2,
+              backgroundColor: bad ? C.danger + '33' : active || drag ? color + '40' : hovered ? color + '30' : color + '22',
+              borderWidth: drag || armed ? 2 : 1,
+              borderColor: bad ? C.danger : active || drag || armed ? color : color + '66',
+              overflow: 'hidden',
+              shadowColor: '#000',
+              shadowOpacity: drag ? 0.5 : 0,
+              shadowRadius: 16,
+              shadowOffset: { width: 0, height: 8 },
+            }}
+          >
+            <Row gap={5}>
+              {s.horaManual && !drag ? <Pin size={11} color={color} /> : <DisciplineIcon d={s.discipline} size={12} />}
+              <Text numberOfLines={1} style={{ color: bad ? C.danger : color, fontSize: 11, fontWeight: '700', flex: 1 }}>
+                {drag ? `${moving && drag.col !== index ? DIAS_CORTOS[days[drag.col].weekday] + ' ' : ''}${formatHora(fromMin(drag.st))}` : s.hora ? formatHora(s.hora) : DISCIPLINE_INFO[s.discipline].nombre}
+              </Text>
+              {day.hecha && !drag ? <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: C.ok }} /> : null}
+            </Row>
+            <Text numberOfLines={2} style={{ color: C.text, fontSize: 12, fontWeight: '600', lineHeight: 15 }}>
+              {bad && conflict !== 'Ocupado' ? 'No cabe aquí' : bad ? 'Día ocupado' : s.titulo}
             </Text>
-            {day.hecha ? <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: C.ok }} /> : null}
-          </Row>
-          <Text numberOfLines={2} style={{ color: C.text, fontSize: 12, fontWeight: '600', lineHeight: 15 }}>
-            {s.titulo}
-          </Text>
-        </View>
-      )}
-    </PressableScale>
+          </View>
+        )}
+      </PressableScale>
+    </View>
   );
 }
 
@@ -310,9 +551,10 @@ function DayHeader({ day, today }: { day: CalendarDay; today: string }) {
   );
 }
 
-function DetailPanel({ day, onClose }: { day: CalendarDay; onClose: () => void }) {
+function DetailPanel({ day, onClose, compact }: { day: CalendarDay; onClose: () => void; compact?: boolean }) {
   const s = day.session!;
   const color = DCOLOR[s.discipline];
+  const { onReset } = useContext(ActionsCtx);
   return (
     <View style={{ backgroundColor: C.surface, borderRadius: R.lg, borderWidth: 1, borderColor: color + '55', overflow: 'hidden' }}>
       <View style={{ height: 3, backgroundColor: color }} />
@@ -332,11 +574,11 @@ function DetailPanel({ day, onClose }: { day: CalendarDay; onClose: () => void }
             <X size={16} color={C.text} />
           </IconButton>
         </Row>
-        <View style={{ flexDirection: 'row', gap: 32, alignItems: 'flex-start' }}>
-          <View style={{ flex: 1.6 }}>
+        <View style={{ flexDirection: compact ? 'column' : 'row', gap: compact ? 16 : 32, alignItems: compact ? 'stretch' : 'flex-start' }}>
+          <View style={compact ? undefined : { flex: 1.6 }}>
             <RoutineDetail session={s} />
           </View>
-          <View style={{ flex: 1, gap: 12 }}>
+          <View style={[{ gap: 12 }, compact ? null : { flex: 1 }]}>
             <View style={{ backgroundColor: C.surface2, borderRadius: R.md, borderWidth: 1, borderColor: C.border, padding: 16, gap: 12 }}>
               {[
                 ['Hora', s.hora ? `${formatRango(s.hora, s.horaFin!)}${s.horaAproximada ? ' (aprox.)' : ''}` : 'Sin programar'],
@@ -354,6 +596,19 @@ function DetailPanel({ day, onClose }: { day: CalendarDay; onClose: () => void }
             {s.horaAproximada ? (
               <Small style={{ fontSize: 12 }}>La hora es aproximada. Importa tu calendario en Horario para afinarla.</Small>
             ) : null}
+            {s.horaManual && s.overrideKey ? (
+              <Button
+                title="Volver a la hora automática"
+                variant="secondary"
+                icon={<RotateCcw size={15} color={C.text} />}
+                onPress={() => {
+                  onReset(s.overrideKey!);
+                  onClose();
+                }}
+              />
+            ) : (
+              <Small style={{ fontSize: 12 }}>Para cambiar la hora, arrastra el bloque en el calendario.</Small>
+            )}
             <Button
               title={day.hecha ? 'Ver registro' : 'Abrir sesión'}
               icon={<Play size={15} color={C.bg} fill={C.bg} />}
@@ -373,6 +628,7 @@ export function SessionMeta({ s }: { s: PlannedSession }) {
       {s.hora ? (
         <Pill text={`${s.horaAproximada ? '~ ' : ''}${formatRango(s.hora, s.horaFin!)}`} color={C.text} icon={<CalendarClock size={11} color={C.text} />} />
       ) : null}
+      {s.horaManual ? <Pill text="Hora elegida por ti" color={C.info} icon={<Pin size={11} color={C.info} />} /> : null}
       <Pill text={`Nivel ${s.level + 1}/4 · ${LEVEL_NAMES[s.level]}`} color={color} />
       <Pill text={`${s.minutos} min`} icon={<Clock size={11} color={C.muted} />} />
       <Pill text={`RPE ${s.rpeObjetivo}`} />
@@ -404,7 +660,7 @@ function Agenda({
             <DateBadge day={d} today={today} />
             <View style={{ flex: 1 }}>
               {d.session ? (
-                <AgendaBlock day={d} open={open === d.date} onPress={() => toggle(d.date)} range={range} />
+                <AgendaBlock day={d} days={days} open={open === d.date} onPress={() => toggle(d.date)} range={range} />
               ) : (
                 <View style={{ borderRadius: R.md, borderWidth: 1, borderStyle: 'dashed', borderColor: C.border, padding: 14, gap: 10 }}>
                   <Row>
@@ -494,9 +750,28 @@ function DateBadge({ day, today }: { day: CalendarDay; today: string }) {
   );
 }
 
-function AgendaBlock({ day, open, onPress, range }: { day: CalendarDay; open: boolean; onPress: () => void; range: { lo: number; hi: number } }) {
+function AgendaBlock({
+  day,
+  days,
+  open,
+  onPress,
+  range,
+}: {
+  day: CalendarDay;
+  days: CalendarDay[];
+  open: boolean;
+  onPress: () => void;
+  range: { lo: number; hi: number };
+}) {
   const s = day.session!;
   const color = DCOLOR[s.discipline];
+  const actions = useContext(ActionsCtx);
+  const [err, setErr] = useState<string | null>(null);
+  const start = s.hora ? toMin(s.hora) : range.lo;
+  const change = (v: number) => {
+    const e = tryMove(days, day, days.indexOf(day), v, actions);
+    setErr(e);
+  };
   return (
     <View
       style={{
@@ -538,6 +813,24 @@ function AgendaBlock({ day, open, onPress, range }: { day: CalendarDay; open: bo
         <View style={{ paddingHorizontal: 14, paddingBottom: 14, gap: 14 }}>
           <View style={{ height: 1, backgroundColor: C.border }} />
           <RoutineDetail key={open ? 'abierto' : 'cerrado'} session={s} animate={open} />
+          <View style={{ backgroundColor: C.surface2, borderRadius: R.md, borderWidth: 1, borderColor: C.border, padding: 12, gap: 8 }}>
+            <Row style={{ justifyContent: 'space-between' }} wrap>
+              <Small>Cambiar hora</Small>
+              <TimeStepper value={start} onChange={change} step={15} min={range.lo} max={range.hi - s.minutos} format={(v) => formatHora(fromMin(v))} />
+            </Row>
+            {err ? <Small color={C.danger}>{err}</Small> : null}
+            {s.horaManual && s.overrideKey ? (
+              <Button
+                title="Volver a la hora automática"
+                variant="ghost"
+                icon={<RotateCcw size={14} color={C.muted} />}
+                onPress={() => {
+                  setErr(null);
+                  actions.onReset(s.overrideKey!);
+                }}
+              />
+            ) : null}
+          </View>
           <Button
             title={day.hecha ? 'Ver registro' : 'Abrir sesión'}
             icon={<Play size={15} color={C.bg} fill={C.bg} />}

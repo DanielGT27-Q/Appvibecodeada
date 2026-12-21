@@ -17,7 +17,7 @@ import type { Discipline } from '../../lib/types';
 import { C, DCOLOR } from '../../theme';
 
 export default function Semana() {
-  const { state, setWeekFlags, saveProfile } = useStore();
+  const { state, setWeekFlags, saveProfile, moveSession, resetSession } = useStore();
   const horario = { ...DEFAULT_HORARIO, ...state.profile?.horario };
   const wide = useWide();
   const today = todayISO();
@@ -155,6 +155,8 @@ export default function Semana() {
           days={days}
           today={today}
           horario={horario}
+          onMove={moveSession}
+          onReset={resetSession}
           onPanelOpen={(y) => scrollRef.current?.scrollTo({ y: Math.max(0, 36 + calY.current + y - 220), animated: true })}
         />
       </View>

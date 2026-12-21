@@ -170,3 +170,30 @@ export function approxBlocks(horas: number): Busy[] {
   const start = 7 * 60;
   return [{ inicio: fromMin(start), fin: fromMin(Math.min(23 * 60, start + horas * 60)), titulo: 'Ocupado' }];
 }
+
+/**
+ * Comprueba si entrenar de `start` a `end` (minutos) choca con el día.
+ * Devuelve un mensaje explicando el choque, o null si cabe.
+ */
+export function findConflict(
+  day: { bloques: Busy[]; ocupadoConTrayectos: { inicio: string; fin: string }[] },
+  start: number,
+  end: number,
+  margen: number,
+): string | null {
+  const nombre = (b: Busy) => b.titulo || 'un compromiso';
+  for (const b of day.bloques) {
+    if (start < toMin(b.fin) && end > toMin(b.inicio)) return `Choca con ${nombre(b)}.`;
+  }
+  const zonas = day.ocupadoConTrayectos.length
+    ? day.ocupadoConTrayectos.map((x) => ({ a: toMin(x.inicio), b: toMin(x.fin) }))
+    : mergeBusy(day.bloques);
+  for (const z of zonas) {
+    if (start < z.b && end > z.a) {
+      const cerca = day.bloques.find((b) => toMin(b.inicio) <= z.b && toMin(b.fin) >= z.a);
+      return `No alcanzas a llegar: choca con el trayecto de ${cerca ? nombre(cerca) : 'un compromiso'}.`;
+    }
+    if (start - margen < z.b && end + margen > z.a) return `Queda muy pegado a otro compromiso: deja al menos ${margen} min de margen.`;
+  }
+  return null;
+}

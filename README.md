@@ -61,18 +61,37 @@ En **Semana → Horario** (o **Perfil → Configurar horario**):
 1. **Google Calendar**: en Google Calendar desde el computador, ve a Configuración → elige tu calendario → *Integrar el calendario* → copia la **Dirección secreta en formato iCal** y pégala en la app. En el celular se sincroniza directo y se vuelve a leer una vez al día. En la versión web el navegador bloquea esa descarga: abre el enlace en otra pestaña (se descarga un `.ics`) y súbelo con **Subir archivo .ics**. También funciona con Outlook y Apple Calendar.
    - Lee eventos recurrentes, excepciones y cambios de hora. Los eventos de día completo no ocupan horas.
    - Si encuentra "Parcial", "Examen", "Quiz", "Entrega"…, la vista Semana propone marcarla como semana de exámenes.
-2. **Captura de tu horario**: la IA (API de Claude) convierte la imagen en bloques que revisas antes de guardar. Para activarla:
-   ```powershell
-   copy .env.example .env
-   ```
-   Pon tu clave en `EXPO_PUBLIC_ANTHROPIC_API_KEY` (de console.anthropic.com) y reinicia `npx expo start`. La clave queda dentro de la app: sirve para desarrollo; para publicar, esa llamada debe pasar por un backend.
+2. **Captura de tu horario**: la IA (API de Claude) convierte la imagen en bloques que revisas antes de guardar. La llamada pasa por **tu servidor** (`src/app/api/horario+api.ts`): la clave nunca llega a la app ni a la página. Ver "Clave de la API (lectura de capturas)" abajo.
 3. **Horario semanal fijo**: agrega o borra bloques a mano (clases, trabajo).
 4. **Recalcular horas de entrenamiento**: eliges cuándo prefieres entrenar (mañana, mediodía, tarde o noche), **dónde entrenas** (cerca de casa, en la universidad o cerca del trabajo) y **cuánto tardas** de casa a la U y al trabajo. Una vista previa muestra la hora actual → la nueva de cada sesión de los próximos 7 días antes de aplicar. En Semana hay un selector rápido Mañana / Mediodía / Tarde / Noche.
    - Cada bloque del horario tiene un lugar (Universidad, Trabajo, Virtual, Otro). Se deduce del nombre ("Turno en la oficina" → Trabajo, "Clase por Zoom" → Virtual) y se cambia tocando su ícono.
    - Los trayectos se suman antes y después de cada compromiso. Si dos clases quedan tan cerca que no da para ir y volver, el hueco entre ellas no se usa (salvo que entrenes en la U). En el calendario los trayectos se ven como un borde punteado.
-5. **Recordatorios**: un aviso 10, 15, 30 o 60 min antes de cada sesión. En el celular llegan aunque la app esté cerrada (funcionan en Expo Go); en la web sólo con la pestaña abierta.
+5. **Mover sesiones a mano**: en el calendario de escritorio arrastra un entrenamiento arriba o abajo para cambiar la hora (de 15 en 15 min) y hacia los lados para cambiar de día. Mientras arrastras se ve la nueva hora; si choca con una clase, su trayecto o el margen, el bloque se pone rojo y al soltarlo vuelve a su sitio con el motivo. Las sesiones movidas llevan una chincheta, se respetan al recalcular y se pueden devolver a la hora automática desde su panel (o todas a la vez en Horario). En el celular, despliega la sesión y usa "Cambiar hora".
+6. **Recordatorios**: un aviso 10, 15, 30 o 60 min antes de cada sesión. En el celular llegan aunque la app esté cerrada (funcionan en Expo Go); en la web sólo con la pestaña abierta.
 
 El motor busca para cada sesión el hueco libre más cercano a tu momento preferido. Si el hueco es corto, recorta la sesión; si un día no tiene al menos 20 min libres, no programa nada ese día.
+
+## Clave de la API (lectura de capturas)
+
+La clave vive **sólo en el servidor** como `ANTHROPIC_API_KEY` (sin el prefijo `EXPO_PUBLIC_`, así que no se mete en la app). La app manda la captura a `/api/horario` y recibe sólo los bloques. El servidor además limita el tamaño de la imagen (~5 MB) y el número de capturas por persona (8 cada 10 min).
+
+**En tu PC (desarrollo)** — en `.env`:
+```
+ANTHROPIC_API_KEY=sk-ant-...
+```
+y `npx expo start -c`. El propio servidor de Expo atiende `/api/horario`.
+
+**Publicar la web con la API** (EAS Hosting):
+```powershell
+eas env:set --name ANTHROPIC_API_KEY --value sk-ant-... --environment production --visibility sensitive
+npx expo export --platform web -c
+eas deploy --prod --environment production
+```
+Si cambias la clave, vuelve a exportar y desplegar (los despliegues son inmutables).
+
+**APK**: el APK no tiene servidor propio; usa el de tu web. En `eas.json` cambia `EXPO_PUBLIC_API_URL` por la dirección que te dio `eas deploy` (por ejemplo `https://ritmo.expo.app`) y compila con `eas build -p android --profile preview`. Esa dirección no es un secreto.
+
+Recomendado: en console.anthropic.com pon un **límite de gasto mensual** y no actives la recarga automática.
 
 ## Qué hace
 
@@ -100,6 +119,7 @@ src/
 │   ├── index.tsx           # Redirige a onboarding u hoy
 │   ├── onboarding.tsx
 │   ├── (tabs)/             # Hoy · Semana · Progreso · Perfil
+│   ├── api/horario+api.ts  # Servidor: lee capturas con la API de Claude (guarda la clave)
 │   └── sesion/[fecha].tsx  # Detalle y registro de una sesión
 ├── components/
 │   ├── WeekCalendar.tsx    # Calendario con eje de horas (escritorio) y agenda (móvil)
@@ -115,7 +135,8 @@ src/
     ├── engine.ts           # Motor de personalización (incluye asignación de horas)
     ├── time.ts             # Huecos libres y búsqueda de la mejor hora
     ├── ics.ts              # Lector de calendarios iCal (.ics)
-    ├── vision.ts           # Horario desde captura (API de Claude)
+    ├── vision.ts           # Cliente: envía la captura a /api/horario
+    ├── visionCore.ts       # Prompt, llamada a Claude y validación (lo usa el servidor)
     ├── reminders.ts        # Qué avisar y cuándo
     ├── notifications.ts    # Avisos en web (navegador)
     ├── notifications.native.ts # Avisos en iOS/Android (expo-notifications)

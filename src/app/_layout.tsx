@@ -2,7 +2,8 @@ import { DarkTheme, Stack, ThemeProvider } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ReminderSync } from '../components/ReminderSync';
-import { C } from '../components/ui';
+import { C, useMounted } from '../components/ui';
+import { View } from 'react-native';
 import { StoreProvider } from '../lib/store';
 
 const theme = {
@@ -11,6 +12,10 @@ const theme = {
 };
 
 export default function RootLayout() {
+  // En la web, la página no se dibuja en el servidor: allá no están los datos del usuario
+  // (viven en el navegador) y la fecha/hora es la del servidor. Se dibuja al montar.
+  const mounted = useMounted();
+  if (!mounted) return <View style={{ flex: 1, backgroundColor: C.bg }} />;
   return (
     <SafeAreaProvider>
       <StoreProvider>

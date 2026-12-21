@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { initialLevels } from './engine';
-import type { AppState, CalendarImport, Checkin, Discipline, Level, Profile, Recordatorios, SessionLog, WeekFlags } from './types';
+import type { AppState, CalendarImport, Checkin, Discipline, Level, Profile, Recordatorios, SessionLog, SessionOverride, WeekFlags } from './types';
 
 const KEY = 'ritmo:state:v1';
 
@@ -14,6 +14,7 @@ export const EMPTY_STATE: AppState = {
   weekFlags: {},
   calendario: null,
   recordatorios: { activos: false, minutosAntes: 30 },
+  overrides: {},
 };
 
 interface Store {
@@ -27,6 +28,9 @@ interface Store {
   setWeekFlags: (weekStart: string, f: WeekFlags) => void;
   setCalendario: (c: CalendarImport | null) => void;
   setRecordatorios: (r: Recordatorios) => void;
+  moveSession: (o: SessionOverride) => void;
+  resetSession: (key: string) => void;
+  clearOverrides: () => void;
   reset: () => void;
 }
 
@@ -76,11 +80,39 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
   const setCalendario = useCallback((c: CalendarImport | null) => setState((s) => ({ ...s, calendario: c })), []);
   const setRecordatorios = useCallback((r: Recordatorios) => setState((s) => ({ ...s, recordatorios: r })), []);
+  const moveSession = useCallback(
+    (o: SessionOverride) => setState((s) => ({ ...s, overrides: { ...s.overrides, [`${o.from}|${o.templateId}`]: o } })),
+    [],
+  );
+  const resetSession = useCallback(
+    (key: string) =>
+      setState((s) => {
+        const { [key]: _, ...rest } = s.overrides;
+        return { ...s, overrides: rest };
+      }),
+    [],
+  );
+  const clearOverrides = useCallback(() => setState((s) => ({ ...s, overrides: {} })), []);
   const reset = useCallback(() => setState(EMPTY_STATE), []);
 
   const value = useMemo(
-    () => ({ loaded, state, saveProfile, setLevel, addLog, deleteLog, saveCheckin, setWeekFlags, setCalendario, setRecordatorios, reset }),
-    [loaded, state, saveProfile, setLevel, addLog, deleteLog, saveCheckin, setWeekFlags, setCalendario, setRecordatorios, reset],
+    () => ({
+      loaded,
+      state,
+      saveProfile,
+      setLevel,
+      addLog,
+      deleteLog,
+      saveCheckin,
+      setWeekFlags,
+      setCalendario,
+      setRecordatorios,
+      moveSession,
+      resetSession,
+      clearOverrides,
+      reset,
+    }),
+    [loaded, state, saveProfile, setLevel, addLog, deleteLog, saveCheckin, setWeekFlags, setCalendario, setRecordatorios, moveSession, resetSession, clearOverrides, reset],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

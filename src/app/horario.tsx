@@ -1,7 +1,7 @@
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
 import { router } from 'expo-router';
-import { ArrowRight, Bell, Briefcase, CalendarDays, Check, ChevronDown, FileUp, GraduationCap, House, ImageUp, Link2, RefreshCw, Trash2 } from 'lucide-react-native';
+import { ArrowRight, Bell, Briefcase, CalendarDays, Check, ChevronDown, FileUp, GraduationCap, House, ImageUp, Link2, RefreshCw, RotateCcw, Trash2 } from 'lucide-react-native';
 import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Text, TextInput, View } from 'react-native';
 import { Collapsible, FadeIn, PressableScale, Rotate } from '../components/anim';
@@ -16,13 +16,13 @@ import { ensurePermission, notificationsNote, sendTest } from '../lib/notificati
 import { useStore } from '../lib/store';
 import { busyHours, DEFAULT_HORARIO, formatHora, formatRango, fromMin, LUGARES_ENTRENO, MOMENTOS, toMin } from '../lib/time';
 import type { AppState, DayAvailability, Horario, PlannedSession, Profile } from '../lib/types';
-import { horarioDesdeImagen, visionDisponible } from '../lib/vision';
+import { horarioDesdeImagen } from '../lib/vision';
 import { C, DCOLOR } from '../theme';
 
 type Status = { tipo: 'ok' | 'error' | 'info'; texto: string } | null;
 
 export default function HorarioScreen() {
-  const { state, saveProfile, setCalendario, setRecordatorios } = useStore();
+  const { state, saveProfile, setCalendario, setRecordatorios, clearOverrides } = useStore();
   const p = state.profile;
   const [semana, setSemana] = useState<DayAvailability[]>(p?.semana ?? []);
   const [horario, setHorario] = useState<Horario>({ ...DEFAULT_HORARIO, ...p?.horario });
@@ -111,6 +111,10 @@ export default function HorarioScreen() {
       return;
     }
     if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(mime)) mime = 'image/jpeg';
+    if (data.length > 7_000_000) {
+      setImgStatus({ tipo: 'error', texto: 'La imagen es muy grande (máximo ~5 MB). Recórtala y vuelve a intentarlo.' });
+      return;
+    }
     setBusy('image');
     try {
       const bloques = await horarioDesdeImagen(data, mime);
@@ -231,14 +235,8 @@ export default function HorarioScreen() {
                   variant="secondary"
                   icon={busy === 'image' ? <ActivityIndicator size="small" color={C.text} /> : <ImageUp size={15} color={C.text} />}
                   onPress={fromScreenshot}
-                  disabled={!visionDisponible || !!busy}
+                  disabled={!!busy}
                 />
-                {!visionDisponible ? (
-                  <Small style={{ fontSize: 12 }}>
-                    Para activarla, crea un archivo .env en la carpeta del proyecto con EXPO_PUBLIC_ANTHROPIC_API_KEY=tu_clave y reinicia
-                    npx expo start.
-                  </Small>
-                ) : null}
                 <StatusLine s={imgStatus} />
               </Card>
             </FadeIn>
@@ -354,6 +352,14 @@ export default function HorarioScreen() {
                 </Collapsible>
 
                 <View style={{ height: 1, backgroundColor: C.border }} />
+                {Object.keys(state.overrides).length ? (
+                  <Row style={{ justifyContent: 'space-between' }} wrap gap={8}>
+                    <Small style={{ flex: 1, minWidth: 180 }}>
+                      {Object.keys(state.overrides).length} sesión(es) movida(s) a mano en el calendario: conservan su hora al recalcular.
+                    </Small>
+                    <Button title="Quitar horas manuales" variant="ghost" icon={<RotateCcw size={14} color={C.muted} />} onPress={clearOverrides} />
+                  </Row>
+                ) : null}
                 <RecalcPreview draft={{ ...p, semana, horario }} />
                 <Button
                   title={saved ? 'Horas aplicadas' : dirty ? 'Aplicar nuevas horas' : 'Sin cambios'}

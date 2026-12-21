@@ -123,6 +123,20 @@ export interface PlannedSession {
   horaFin?: string;
   /** true si la hora se calculó sin un horario real (sólo con horas ocupadas) */
   horaAproximada?: boolean;
+  /** true si el usuario la movió a mano */
+  horaManual?: boolean;
+  /** Clave del ajuste manual (para poder deshacerlo) */
+  overrideKey?: string;
+}
+
+/** Sesión movida a mano por el usuario (arrastrando en el calendario). */
+export interface SessionOverride {
+  /** Día en que el plan automático puso la sesión */
+  from: string;
+  templateId: string;
+  /** Día y hora elegidos */
+  to: string;
+  hora: string;
 }
 
 export interface DayPlan {
@@ -180,4 +194,6 @@ export interface AppState {
   weekFlags: Record<string, WeekFlags>;
   calendario: CalendarImport | null;
   recordatorios: Recordatorios;
+  /** Ajustes manuales de hora/día, por clave `${from}|${templateId}` */
+  overrides: Record<string, SessionOverride>;
 }

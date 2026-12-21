@@ -1,5 +1,6 @@
-import type { ReactNode, RefObject } from 'react';
+import { useEffect, useState, type ReactNode, type RefObject } from 'react';
 import {
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -19,8 +20,24 @@ import { PressableScale, useAnimatedNumber } from './anim';
 
 export { C };
 
+/**
+ * En la web publicada la página se genera primero en el servidor, que no conoce
+ * el ancho de la pantalla. Para que el primer dibujo coincida (y no haya errores
+ * de hidratación), se asume "angosto" hasta que la app se monta en el navegador.
+ */
+let mountedOnce = Platform.OS !== 'web';
+export function useMounted(): boolean {
+  const [m, setM] = useState(mountedOnce);
+  useEffect(() => {
+    mountedOnce = true;
+    setM(true);
+  }, []);
+  return m;
+}
+
 export function useWide(): boolean {
-  return useWindowDimensions().width >= WIDE;
+  const width = useWindowDimensions().width;
+  return useMounted() && width >= WIDE;
 }
 
 /** Contenedor de página: centra el contenido y limita el ancho en escritorio. */

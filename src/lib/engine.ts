@@ -10,7 +10,7 @@
  */
 import { CATALOG, LEVEL_NAMES, RECOVERY_TEMPLATE, templatesFor } from './catalog';
 import { addDays, DIAS, daysBetween, startOfWeek, weekdayOf } from './dates';
-import { approxBlocks, busyHours, DEFAULT_HORARIO, expandBusy, findSlot, fromMin, maxTrainable } from './time';
+import { approxBlocks, busyHours, DEFAULT_HORARIO, expandBusy, findSlot, fromMin, maxTrainable, toMin } from './time';
 import type {
   AppState,
   Block,
@@ -382,7 +382,38 @@ export function generateWeekPlan(state: AppState, weekStart: string, today: stri
     day.session = session;
   });
 
+  applyOverrides(state, days);
   return { weekStart, days, notas, factorVolumen: factor };
+}
+
+/** Aplica las sesiones que el usuario movió a mano (misma semana). */
+function applyOverrides(state: AppState, days: DayPlan[]) {
+  const ovs = Object.entries(state.overrides ?? {}).filter(([, o]) => days.some((d) => d.date === o.from));
+  if (!ovs.length) return;
+  const original = new Map(days.map((d) => [d.date, d.session]));
+  const moved = new Set<string>();
+  for (const [key, o] of ovs) {
+    const s = original.get(o.from);
+    const toDay = days.find((d) => d.date === o.to);
+    if (!s || s.templateId !== o.templateId || !toDay) continue;
+    const fromDay = days.find((d) => d.date === o.from)!;
+    // No se pisa una sesión que sigue en su día
+    if (toDay !== fromDay && toDay.session && !moved.has(toDay.date)) continue;
+    if (fromDay.session?.templateId === o.templateId) {
+      fromDay.session = null;
+      moved.add(fromDay.date);
+    }
+    toDay.session = {
+      ...s,
+      date: o.to,
+      hora: o.hora,
+      horaFin: fromMin(toMin(o.hora) + s.minutos),
+      horaAproximada: false,
+      horaManual: true,
+      overrideKey: key,
+      notas: [...s.notas.filter((n) => !n.startsWith('Hora elegida')), 'Hora elegida por ti.'],
+    };
+  }
 }
 
 // ─────────────────────────── Ajuste diario ───────────────────────────
@@ -406,7 +437,7 @@ export function adaptForToday(s: PlannedSession, c: Checkin | undefined, p: Prof
     const [h, m] = start.split(':').map(Number);
     const end = h * 60 + m + x.minutos;
     const horaFin = `${String(Math.floor(end / 60)).padStart(2, '0')}:${String(end % 60).padStart(2, '0')}`;
-    return { ...x, hora: start, horaFin, horaAproximada: s.horaAproximada };
+    return { ...x, hora: start, horaFin, horaAproximada: s.horaAproximada, horaManual: s.horaManual, overrideKey: s.overrideKey };
   };
   if (!c) return s;
   const score = readinessScore(c);
